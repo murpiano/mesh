@@ -14,7 +14,8 @@ data class DiscoveredDevice(
     /** True when the device announced that it can take a screen cast. Builds older than
      * casting leave the TXT key out, so they are never offered it — their read loop would
      * throw on the new message tags. */
-    val supportsCast: Boolean = false
+    val supportsCast: Boolean = false,
+    val supportsExplorer: Boolean = false
 )
 
 /**
@@ -58,6 +59,7 @@ class MeshDiscovery(context: Context) {
             setAttribute("name", name)
             setAttribute("platform", platform)
             setAttribute(CAST_ATTRIBUTE, "1")
+            setAttribute("explorer", "1")
         }
 
         val listener = object : NsdManager.RegistrationListener {
@@ -150,7 +152,8 @@ class MeshDiscovery(context: Context) {
                         if (uuid != null) serviceNameToUuid[info.serviceName] = uuid
                     }
                     if (uuid != null && host != null) {
-                        onFound(DiscoveredDevice(uuid, name ?: uuid, platform, host, info.port, supportsCast))
+                        onFound(DiscoveredDevice(uuid, name ?: uuid, platform, host, info.port, supportsCast,
+                            info.attributes["explorer"]?.toString(Charsets.UTF_8) == "1"))
                     }
                     resolveNext(onFound)
                 }

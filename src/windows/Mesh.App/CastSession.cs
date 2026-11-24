@@ -17,6 +17,12 @@ public sealed class CastSession : IDisposable
 {
     private readonly CastChannelListener _listener;
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly CastVideoQueue _video = new();
+    private readonly object _audioGate = new();
+    private readonly CastAudioDecoder _audio = new();
+    private CastAudioPlayer? _audioPlayer;
+    private bool _audioEnabled;
+    private bool _capturePaused;
     private CastChannel? _channel;
     private bool _disposed;
 
@@ -37,6 +43,7 @@ public sealed class CastSession : IDisposable
     /// <summary>Raised once when the cast ends by itself — the window was closed, the sender
     /// vanished, the decoder gave up. Not raised by <see cref="Dispose"/>.</summary>
     public event Action<string>? Ended;
+    public event Action<string>? AudioFailed;
 
     private CastSession(string castId, string peerUuid, CastChannelListener listener, string token,
         CastWindow window, CastSettings settings)
@@ -47,6 +54,17 @@ public sealed class CastSession : IDisposable
         Token = token;
         Window = window;
         Settings = settings;
+        _audioEnabled = settings.Audio;
+        _audio.SamplesDecoded += (pcm, rate, channels) =>
+        {
+            if (!_audioEnabled || _disposed) return;
+            if (_audioPlayer == null || _audioPlayer.SampleRate != rate || _audioPlayer.Channels != channels)
+            {
+                _audioPlayer?.Dispose();
+                _audioPlayer = new CastAudioPlayer(rate, channels);
+            }
+            _audioPlayer.Play(pcm);
+        };
     }
 
     /// <summary>
@@ -75,8 +93,30 @@ public sealed class CastSession : IDisposable
     {
         Window.Closed += (_, _) => End("The window was closed.");
         Window.DecodeFailed += reason => End(reason);
+        Window.RenderSettings(Settings);
         Window.Show();
         _ = Task.Run(RunAsync);
+        _ = Task.Run(DecodeAsync);
+    }
+
+    private async Task DecodeAsync()
+    {
+        try
+        {
+            while (!_lifetime.IsCancellationRequested)
+            {
+                var frame = await _video.ReadAsync(_lifetime.Token);
+                // Decode reference frames, but do the expensive pixel conversion only when
+                // caught up. The network reader keeps draining while this worker decodes.
+                Window.Push(frame, render: !_video.HasFrames);
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            DebugLog.Write($"CastSession: decode worker failed ({ex.Message})");
+            End(ex.Message);
+        }
     }
 
     private async Task RunAsync()
@@ -98,13 +138,42 @@ public sealed class CastSession : IDisposable
                 continue;
             }
 
-            Window.ShowState(string.Empty);
+            _video.WaitForKeyframe();
+            Window.ShowState(_capturePaused ? "Paused — return to the shared app on your phone" : string.Empty);
             try
             {
                 while (!_lifetime.IsCancellationRequested)
                 {
                     var frame = await _channel.ReadFrameAsync();
-                    Window.Push(frame);
+                    if (frame.Type is CastFrameType.CapturePaused or CastFrameType.CaptureResumed)
+                    {
+                        _capturePaused = frame.Type == CastFrameType.CapturePaused;
+                        _video.WaitForKeyframe();
+                        lock (_audioGate) { _audioPlayer?.Dispose(); _audioPlayer = null; }
+                        Window.SetCapturePaused(_capturePaused);
+                    }
+                    else if (frame.Type is CastFrameType.AudioConfig or CastFrameType.AudioData)
+                    {
+                        lock (_audioGate)
+                        {
+                            if (_disposed) return;
+                            try
+                            {
+                                if (frame.Type == CastFrameType.AudioConfig || (_audioEnabled && !_capturePaused)) _audio.Push(frame);
+                            }
+                            catch (Exception ex)
+                            {
+                                _audioEnabled = false;
+                                _audioPlayer?.Dispose();
+                                _audioPlayer = null;
+                                var reason = $"The phone's sound could not play: {ex.Message}";
+                                DebugLog.Write($"CastAudio: {reason}");
+                                Window.ShowAudioError(reason);
+                                AudioFailed?.Invoke(reason);
+                            }
+                        }
+                    }
+                    else if (!_capturePaused || frame.Type == CastFrameType.VideoConfig) _video.Enqueue(frame);
                 }
             }
             catch (Exception ex)
@@ -132,8 +201,18 @@ public sealed class CastSession : IDisposable
         var placement = CastSettings.CorrectPlacement(settings.Placement, monitors);
         var applied = settings with { Placement = placement, Monitors = monitors };
 
-        Window.Dispatcher.Invoke(() => Window.ApplyPlacement(applied.Placement, monitors));
+        var placementChanged = !Equals(Settings.Placement, applied.Placement) || !MonitorsMatch(Settings.Monitors, monitors);
+        Window.Dispatcher.Invoke(() =>
+        {
+            Window.RenderSettings(applied);
+            if (placementChanged) Window.ApplyPlacement(applied.Placement, monitors);
+        });
         Settings = applied;
+        lock (_audioGate)
+        {
+            _audioEnabled = applied.Audio;
+            if (!_audioEnabled) { _audioPlayer?.Dispose(); _audioPlayer = null; }
+        }
 
         if (!Equals(placement, settings.Placement) || !MonitorsMatch(settings.Monitors, monitors))
             SettingsCorrected?.Invoke(applied);
@@ -162,6 +241,12 @@ public sealed class CastSession : IDisposable
         _lifetime.Cancel();
         _channel?.Dispose();
         _listener.Dispose();
+        lock (_audioGate)
+        {
+            _audioPlayer?.Dispose();
+            _audioPlayer = null;
+            _audio.Dispose();
+        }
         Window.Dispatcher.Invoke(() =>
         {
             if (Window.IsVisible) Window.Close();

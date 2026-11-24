@@ -2,6 +2,8 @@ package com.mesh.core
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.Closeable
@@ -27,12 +29,15 @@ import javax.net.ssl.SSLSocket
  * dialer presents the one-time token the receiver handed out over the (already authenticated)
  * session. MUST stay wire-compatible with src/windows/Mesh.Core/CastChannel.cs.
  */
-class CastChannel private constructor(private val socket: SSLSocket) : Closeable {
+class CastChannel private constructor(private val socket: SSLSocket) : CastFrameWriter {
     private val input = DataInputStream(BufferedInputStream(socket.inputStream))
     private val output = DataOutputStream(BufferedOutputStream(socket.outputStream))
+    private val writeMutex = Mutex()
 
-    suspend fun writeFrame(frame: CastFrame) = withContext(Dispatchers.IO) {
-        CastFrame.write(output, frame)
+    override suspend fun writeFrame(frame: CastFrame) = withContext(Dispatchers.IO) {
+        // Audio and video have separate producers. A complete header and payload must stay
+        // together; interleaving their writes corrupts the shared media stream.
+        writeMutex.withLock { CastFrame.write(output, frame) }
     }
 
     suspend fun readFrame(): CastFrame = withContext(Dispatchers.IO) { CastFrame.read(input) }
@@ -52,6 +57,7 @@ class CastChannel private constructor(private val socket: SSLSocket) : Closeable
             token: String
         ): CastChannel = withContext(Dispatchers.IO) {
             val rawSocket = Socket()
+            rawSocket.tcpNoDelay = true
             try {
                 rawSocket.connect(InetSocketAddress(ip, port), HANDSHAKE_TIMEOUT_MS)
                 val socket = PairingSession.buildSslContext(identity).socketFactory

@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -28,7 +29,7 @@ import kotlinx.coroutines.launch
  */
 class AudioCaster(
     private val projection: MediaProjection,
-    private val channel: CastChannel,
+    private val channel: CastFrameWriter,
     private val scope: CoroutineScope
 ) {
     private var record: AudioRecord? = null
@@ -69,23 +70,34 @@ class AudioCaster(
             setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
         }
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        encoder.configure(encoderFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        encoder.start()
-        recorder.startRecording()
-
-        record = recorder
-        codec = encoder
-        pump = scope.launch(Dispatchers.IO) { pumpAudio(recorder, encoder) }
+        try {
+            encoder.configure(encoderFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            encoder.start()
+            recorder.startRecording()
+            record = recorder
+            codec = encoder
+            pump = scope.launch(Dispatchers.IO) {
+                try { pumpAudio(recorder, encoder) }
+                finally {
+                    runCatching { recorder.stop() }
+                    runCatching { recorder.release() }
+                    runCatching { encoder.stop() }
+                    runCatching { encoder.release() }
+                }
+            }
+        } catch (e: Exception) {
+            runCatching { recorder.release() }
+            runCatching { encoder.stop() }
+            runCatching { encoder.release() }
+            throw e
+        }
     }
 
     fun stop() {
         pump?.cancel()
         pump = null
         runCatching { record?.stop() }
-        runCatching { record?.release() }
         record = null
-        runCatching { codec?.stop() }
-        runCatching { codec?.release() }
         codec = null
     }
 
@@ -93,7 +105,7 @@ class AudioCaster(
         val pcm = ByteArray(READ_SIZE_BYTES)
         val info = MediaCodec.BufferInfo()
         val startedAt = System.nanoTime()
-        while (scope.isActive) {
+        while (currentCoroutineContext().isActive) {
             val read = recorder.read(pcm, 0, pcm.size)
             if (read > 0) {
                 val index = encoder.dequeueInputBuffer(TIMEOUT_US)

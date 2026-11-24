@@ -1,22 +1,44 @@
 using Mesh.Core;
 using System;
+using System.Buffers;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Vortice.MediaFoundation;
 
 namespace Mesh.App;
 
 /// <summary>One decoded picture, as BGRA32 rows ready to go into a WriteableBitmap.</summary>
-public sealed record CastPicture(byte[] Bgra, int Width, int Height);
+public sealed class CastPicture : IDisposable
+{
+    private byte[]? _bytes;
+    private readonly bool _pooled;
+    public byte[] Bgra => _bytes ?? throw new ObjectDisposedException(nameof(CastPicture));
+    public int Width { get; }
+    public int Height { get; }
+
+    public CastPicture(byte[] bgra, int width, int height, bool pooled = false)
+    {
+        _bytes = bgra;
+        Width = width;
+        Height = height;
+        _pooled = pooled;
+    }
+
+    public void Dispose()
+    {
+        var bytes = Interlocked.Exchange(ref _bytes, null);
+        if (bytes != null && _pooled) ArrayPool<byte>.Shared.Return(bytes);
+    }
+}
 
 /// <summary>
 /// Decodes the H.264 the phone sends, using the decoder that is already part of Windows (a
 /// Media Foundation Transform) rather than a bundled one: the desktop app ships as a single
 /// self-contained .exe, and a bundled decoder would add tens of megabytes to the download.
 ///
-/// NV12 is converted to BGRA here, in managed code, instead of chaining a second transform. It
-/// is the simplest thing that works and it is fast enough at the sizes this carries; if it ever
-/// shows up as the bottleneck, the Video Processor MFT is the drop-in replacement.
+/// The Windows Video Processor converts NV12 to BGRA in native code. The managed converter is
+/// a compatibility fallback for systems where the processor cannot negotiate the format.
 /// </summary>
 public sealed class CastDecoder : IDisposable
 {
@@ -32,6 +54,9 @@ public sealed class CastDecoder : IDisposable
     private static readonly object StartupLock = new();
 
     private IMFTransform? _decoder;
+    private CastColorConverter? _colorConverter;
+    private bool _nativeConversionFailed;
+    private long _outputBounds;
     private int _width;
     private int _height;
     private byte[]? _codecConfig;
@@ -40,6 +65,13 @@ public sealed class CastDecoder : IDisposable
     /// <summary>Raised when the decoder gives up: the window shows this instead of a picture.</summary>
     public event Action<string>? Failed;
 
+    /// <summary>The visible area in physical pixels; never upscale past the source resolution.</summary>
+    public void SetOutputBounds(int width, int height)
+    {
+        if (width > 0 && height > 0)
+            Interlocked.Exchange(ref _outputBounds, ((long)width << 32) | (uint)height);
+    }
+
     /// <summary>Takes the codec configuration (SPS/PPS) the sender puts in front of its stream.
     /// It is kept and prepended to every keyframe, so a decoder rebuilt mid-cast — or one that
     /// joined after the stream started — has what it needs.</summary>
@@ -47,7 +79,7 @@ public sealed class CastDecoder : IDisposable
 
     /// <summary>Feeds one frame in and returns the picture that came out, or null when the
     /// decoder needs more input before it can produce one.</summary>
-    public CastPicture? Decode(CastFrame frame)
+    public CastPicture? Decode(CastFrame frame, bool render = true)
     {
         if (_disposed) return null;
         try
@@ -70,8 +102,9 @@ public sealed class CastDecoder : IDisposable
                 ? Concat(_codecConfig, frame.Payload.Span)
                 : frame.Payload.ToArray();
 
-            decoder.ProcessInput(0, CreateSample(payload, frame.TimestampUs), 0);
-            return ReadPicture(decoder);
+            using var sample = CreateSample(payload, frame.TimestampUs);
+            decoder.ProcessInput(0, sample, 0);
+            return ReadPicture(decoder, render);
         }
         catch (Exception ex)
         {
@@ -82,7 +115,7 @@ public sealed class CastDecoder : IDisposable
         }
     }
 
-    private CastPicture? ReadPicture(IMFTransform decoder)
+    private CastPicture? ReadPicture(IMFTransform decoder, bool render)
     {
         while (true)
         {
@@ -96,7 +129,7 @@ public sealed class CastDecoder : IDisposable
             IMFSample? ownedSample = null;
             if (!providesOwnSamples)
             {
-                var buffer = streamInfo.Alignment > 0
+                using var buffer = streamInfo.Alignment > 0
                     ? MediaFactory.MFCreateAlignedMemoryBuffer(streamInfo.Size, streamInfo.Alignment - 1)
                     : MediaFactory.MFCreateMemoryBuffer(streamInfo.Size);
                 ownedSample = MediaFactory.MFCreateSample();
@@ -104,34 +137,26 @@ public sealed class CastDecoder : IDisposable
                 buffers[0].Sample = ownedSample;
             }
 
-            var result = decoder.ProcessOutput(ProcessOutputFlags.None, 1, ref buffers[0], out _);
-
-            if (result.Code == NeedMoreInput)
-            {
-                ownedSample?.Dispose();
-                return null;
-            }
-            if (result.Code == StreamChange)
-            {
-                ownedSample?.Dispose();
-                SelectOutputType(decoder);
-                continue;
-            }
-            if (!result.Success)
-            {
-                ownedSample?.Dispose();
-                result.CheckError();
-            }
-
-            var sample = buffers[0].Sample;
-            if (sample == null) return null;
             try
             {
-                return ToPicture(sample);
+                var result = decoder.ProcessOutput(ProcessOutputFlags.None, 1, ref buffers[0], out _);
+                if (result.Code == NeedMoreInput) return null;
+                if (result.Code == StreamChange)
+                {
+                    SelectOutputType(decoder);
+                    continue;
+                }
+                result.CheckError();
+                var sample = buffers[0].Sample;
+                return sample != null && render ? ToPicture(sample) : null;
             }
             finally
             {
-                sample.Dispose();
+                buffers[0].Events?.Dispose();
+                var returnedSample = buffers[0].Sample;
+                if (returnedSample != null && returnedSample.NativePointer != ownedSample?.NativePointer)
+                    returnedSample.Dispose();
+                ownedSample?.Dispose();
             }
         }
     }
@@ -149,8 +174,14 @@ public sealed class CastDecoder : IDisposable
         var activate = activates.FirstOrDefault()
             ?? throw new NotSupportedException("Windows has no H.264 decoder available.");
         var decoder = activate.ActivateObject<IMFTransform>();
+        try
+        {
+            using var attributes = decoder.Attributes;
+            attributes.Set(SinkWriterAttributeKeys.LowLatency, 1);
+        }
+        catch (Exception) { /* Optional on third-party decoders. */ }
 
-        var input = MediaFactory.MFCreateMediaType();
+        using var input = MediaFactory.MFCreateMediaType();
         input.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
         input.Set(MediaTypeAttributeKeys.Subtype, VideoFormatGuids.H264);
         // The built-in H.264 decoder MFT refuses an input type with no frame size at all
@@ -181,19 +212,52 @@ public sealed class CastDecoder : IDisposable
                 throw new NotSupportedException("The H.264 decoder offers no NV12 output.");
             }
 
-            if (candidate.GetGUID(MediaTypeAttributeKeys.Subtype) != VideoFormatGuids.NV12) continue;
-
-            decoder.SetOutputType(0, candidate, 0);
-            var frameSize = candidate.GetUInt64(MediaTypeAttributeKeys.FrameSize);
-            _width = (int)(frameSize >> 32);
-            _height = (int)(frameSize & 0xFFFFFFFF);
-            return;
+            using (candidate)
+            {
+                if (candidate.GetGUID(MediaTypeAttributeKeys.Subtype) != VideoFormatGuids.NV12) continue;
+                decoder.SetOutputType(0, candidate, 0);
+                var frameSize = candidate.GetUInt64(MediaTypeAttributeKeys.FrameSize);
+                _width = (int)(frameSize >> 32);
+                _height = (int)(frameSize & 0xFFFFFFFF);
+                _colorConverter?.Dispose();
+                _colorConverter = null;
+                _nativeConversionFailed = false;
+                return;
+            }
         }
     }
 
     private CastPicture? ToPicture(IMFSample sample)
     {
         if (_width <= 0 || _height <= 0) return null;
+
+        if (!_nativeConversionFailed)
+        {
+            try
+            {
+                var bounds = Interlocked.Read(ref _outputBounds);
+                var scale = bounds == 0 ? 1.0 : Math.Min(1.0,
+                    Math.Min((double)(bounds >> 32) / _width, (double)(uint)bounds / _height));
+                var width = Math.Max(2, (int)(_width * scale) & ~1);
+                var height = Math.Max(2, (int)(_height * scale) & ~1);
+                if (_colorConverter == null || _colorConverter.Width != width || _colorConverter.Height != height)
+                {
+                    _colorConverter?.Dispose();
+                    _colorConverter = null;
+                    using var input = _decoder!.GetOutputCurrentType(0);
+                    _colorConverter = new CastColorConverter(input, width, height);
+                    Mesh.Core.DebugLog.Write($"CastDecoder: native video processor {_width}x{_height} -> {width}x{height}");
+                }
+                return _colorConverter.Convert(sample);
+            }
+            catch (Exception ex)
+            {
+                _colorConverter?.Dispose();
+                _colorConverter = null;
+                _nativeConversionFailed = true;
+                Mesh.Core.DebugLog.Write($"CastDecoder: native video processing unavailable ({ex.Message})");
+            }
+        }
 
         using var buffer = sample.ConvertToContiguousBuffer();
         buffer.Lock(out var scan0, out _, out var length);
@@ -244,7 +308,7 @@ public sealed class CastDecoder : IDisposable
 
     private static IMFSample CreateSample(byte[] payload, long timestampUs)
     {
-        var buffer = MediaFactory.MFCreateMemoryBuffer(payload.Length);
+        using var buffer = MediaFactory.MFCreateMemoryBuffer(payload.Length);
         buffer.Lock(out var scan0, out _, out _);
         Marshal.Copy(payload, 0, scan0, payload.Length);
         buffer.Unlock();
@@ -275,6 +339,9 @@ public sealed class CastDecoder : IDisposable
 
     private void Reset()
     {
+        _colorConverter?.Dispose();
+        _colorConverter = null;
+        _nativeConversionFailed = false;
         _decoder?.Dispose();
         _decoder = null;
         _width = 0;

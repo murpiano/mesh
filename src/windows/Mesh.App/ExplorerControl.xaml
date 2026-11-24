@@ -1,0 +1,59 @@
+<UserControl x:Class="Mesh.App.ExplorerControl" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" MinWidth="200">
+ <UserControl.Resources>
+  <Style x:Key="ExplorerRow" TargetType="ListBoxItem" BasedOn="{StaticResource PlainListBoxItem}">
+   <Setter Property="Focusable" Value="True"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="BorderBrush" Value="Transparent"/>
+   <Style.Triggers>
+    <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{StaticResource BgHeader}"/></Trigger>
+    <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{StaticResource TextSecondary}"/></Trigger>
+   </Style.Triggers>
+  </Style>
+ </UserControl.Resources>
+ <Grid Margin="12">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <WrapPanel>
+   <RadioButton x:Name="RemoteChoice" Content="Connected device" IsChecked="True" Foreground="{StaticResource TextPrimary}" Margin="4,8,16,8" Checked="SourceChanged"/>
+   <RadioButton x:Name="LocalChoice" Content="This PC" Foreground="{StaticResource TextPrimary}" Margin="4,8" Checked="SourceChanged"/>
+  </WrapPanel>
+  <Grid Grid.Row="1" Margin="0,0,0,8">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <Button x:Name="UpButton" Content="Up" Style="{StaticResource TextButton}" Click="UpClicked" ToolTip="Parent folder"/>
+   <TextBox x:Name="PathBox" Grid.Column="1" Style="{StaticResource DarkTextBox}" KeyDown="PathKeyDown" ToolTip="Folder path; Enter to open. Empty means storage roots."/>
+   <Button Grid.Column="2" Content="Go" Style="{StaticResource TextButton}" Click="GoClicked"/>
+   <Button Grid.Column="3" Content="Refresh" Style="{StaticResource TextButton}" Click="RefreshClicked"/>
+  </Grid>
+  <WrapPanel Grid.Row="2" x:Name="Actions" Margin="0,0,0,6">
+   <Button Content="New folder" Style="{StaticResource TextButton}" Click="NewFolderClicked"/>
+   <Button Content="New file" Style="{StaticResource TextButton}" Click="NewFileClicked"/>
+   <Button Content="Copy" Style="{StaticResource TextButton}" Click="CopyClicked"/>
+   <Button Content="Cut" Style="{StaticResource TextButton}" Click="CutClicked"/>
+   <Button Content="Paste" Style="{StaticResource TextButton}" Click="PasteClicked"/>
+   <Button Content="Upload" Style="{StaticResource TextButton}" Click="UploadClicked" ToolTip="Choose files on this PC to put in the current folder"/>
+   <Button Content="Download" Style="{StaticResource TextButton}" Click="DownloadClicked" ToolTip="Copy selected items to a folder on this PC"/>
+   <Button Content="Rename" Style="{StaticResource TextButton}" Click="RenameClicked"/>
+   <Button Content="Edit text" Style="{StaticResource TextButton}" Click="EditClicked"/>
+   <Button Content="Delete" Style="{StaticResource TextButton}" Click="DeleteClicked"/>
+  </WrapPanel>
+  <ListBox x:Name="FileList" Grid.Row="3" Style="{StaticResource PlainListBox}" SelectionMode="Extended" MouseDoubleClick="OpenClicked" KeyDown="ListKeyDown"
+           ItemContainerStyle="{StaticResource ExplorerRow}"
+           ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+   <ListBox.ItemTemplate>
+    <DataTemplate>
+     <Grid Margin="6,8">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="52"/><ColumnDefinition/><ColumnDefinition Width="90"/></Grid.ColumnDefinitions>
+      <TextBlock Text="{Binding Kind}" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" FontSize="11"/>
+      <StackPanel Grid.Column="1"><TextBlock Text="{Binding Entry.Name}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextPrimary}" FontSize="14"/>
+       <TextBlock Text="{Binding Modified}" Foreground="{StaticResource TextSecondary}" FontSize="11"/></StackPanel>
+      <TextBlock Grid.Column="2" Text="{Binding Size}" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+     </Grid>
+    </DataTemplate>
+   </ListBox.ItemTemplate>
+  </ListBox>
+  <DockPanel Grid.Row="4" Margin="0,8,0,0">
+   <Button x:Name="CancelButton" DockPanel.Dock="Right" Content="Cancel" Visibility="Collapsed" Style="{StaticResource TextButton}" Click="CancelClicked"/>
+   <TextBlock x:Name="StatusText" Text="Connect to a device to browse files." Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+  </DockPanel>
+ </Grid>
+</UserControl>

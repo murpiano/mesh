@@ -82,6 +82,9 @@ public partial class MainWindow : Window, IPairingPrompt
     private readonly string _selfName = Environment.MachineName + MeshApp.DeviceNameSuffix;
     private readonly PairingListener _listener;
     private readonly CancellationTokenSource _shutdown = new();
+    private ExplorerPeer? _explorerPeer;
+    private readonly ExplorerStore _localExplorerStore = new();
+    private ExplorerEndpoint? _localExplorer;
 
     private readonly DarkPopup _popup;
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(2) };
@@ -181,6 +184,8 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         InitializeComponent();
         Title = MeshApp.Name;
+        CastControlsPanel.SettingsChanged += SendCastSettings;
+        CastControlsPanel.StopRequested += StopCastFromPc;
         DeviceListBox.ItemsSource = _deviceRows;
         BlockedListBox.ItemsSource = _blockedRows;
         ChatListBox.ItemsSource = _chatRows;
@@ -283,6 +288,11 @@ public partial class MainWindow : Window, IPairingPrompt
         CastSectionLabel.Foreground = Brush(section == Section.Cast ? "TextPrimary" : "TextSecondary");
         ExplorerSectionLabel.Foreground = Brush(section == Section.Explorer ? "TextPrimary" : "TextSecondary");
         if (section == Section.Chat) ScrollChatToEnd();
+        if (section == Section.Explorer)
+        {
+            BindExplorer();
+            ExplorerSection.Activate();
+        }
     }
 
     /// <summary>Esc drops a text selection and an open popup, and once nothing is open goes back
@@ -657,6 +667,7 @@ public partial class MainWindow : Window, IPairingPrompt
         _deviceRows.Clear();
         foreach (var row in rows) _deviceRows.Add(row);
         RefreshDevicePageState();
+        if (ExplorerSection.Visibility == Visibility.Visible) BindExplorer();
     }
 
     // Pairing -------------------------------------------------------------------------------
@@ -786,6 +797,7 @@ public partial class MainWindow : Window, IPairingPrompt
         var session = _meshSession;
         if (session == null) return;
         _userDisconnected = true;
+        _explorerPeer?.Dispose(); _explorerPeer = null;
         _meshSession = null;
         _meshReconnectTarget = null;
         // Best-effort: tells the peer this is intentional, so its own reconnect loop stops too
@@ -804,6 +816,7 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         if (!ReferenceEquals(session, _meshSession)) return; // a replaced/disposed session
         _userDisconnected = true;
+        _explorerPeer?.Dispose(); _explorerPeer = null;
         _meshSession = null;
         _meshReconnectTarget = null;
         SetStatus($"Disconnected by {_meshPeerName}");
@@ -912,13 +925,21 @@ public partial class MainWindow : Window, IPairingPrompt
             onMessageReceived: message => OnMeshMessageReceived(message, peerUuid, peerName, current!),
             onStateChanged: state => Dispatcher.InvokeAsync(() => OnMeshSessionStateChanged(current!, state)));
         _meshSession = current;
+        _explorerPeer?.Dispose();
+        _explorerPeer = new ExplorerPeer(new ExplorerStore(), packet => current.SendAsync(new ExplorerMessage(packet)));
         _meshPeerUuid = peerUuid;
         _meshPeerName = peerName;
         _meshPeerEndpoint = peerEndpoint;
         _meshTrustLostSession = null; // only ever refers to a session this one has just replaced
         _userDisconnected = false; // a live session now exists; a later drop should reconnect again
         _meshSessionAttachedAt = DateTimeOffset.UtcNow;
+        if (_castSession is { } runningCast)
+        {
+            if (runningCast.PeerUuid != peerUuid) EndCast(runningCast.CastId, "Connected to another device.");
+            else _ = current.SendAsync(new CastSettingsMessage(runningCast.CastId, runningCast.Settings));
+        }
         DebugLog.Write($"AttachMeshSessionAsync: attached session for {peerName}");
+        if (ExplorerSection.Visibility == Visibility.Visible) BindExplorer();
         RebuildDeviceRows();
 
         // Each side blasts its own local history for this conversation, independently; the
@@ -950,7 +971,12 @@ public partial class MainWindow : Window, IPairingPrompt
         if (!ReferenceEquals(session, _meshSession)) return; // a replaced/disposed session
         if (ReferenceEquals(session, _meshTrustLostSession)) return; // keep "Re-pairing required"
         RebuildDeviceRows();
-        if (state == MeshSessionState.Disconnected) EnsureMeshReconnect(session);
+        if (state == MeshSessionState.Disconnected)
+        {
+            _explorerPeer?.Dispose(); _explorerPeer = null;
+            if (ExplorerSection.Visibility == Visibility.Visible) BindExplorer();
+            EnsureMeshReconnect(session);
+        }
     }
 
     /// <summary>
@@ -1210,9 +1236,12 @@ public partial class MainWindow : Window, IPairingPrompt
     private void OnMeshMessageReceived(MeshMessage message, string peerUuid, string peerName, MeshSession session)
     {
         // Raised on MeshSession's read loop (background thread).
-        DebugLog.Write($"OnMeshMessageReceived: {message.GetType().Name} sessionNull={session == null}");
+        if (message is not ExplorerMessage) DebugLog.Write($"OnMeshMessageReceived: {message.GetType().Name} sessionNull={session == null}");
         switch (message)
         {
+            case ExplorerMessage explorer:
+                Dispatcher.InvokeAsync(() => { if (ReferenceEquals(session, _meshSession)) _explorerPeer?.Receive(explorer.Packet); });
+                return;
             case GoodbyeMessage:
                 Dispatcher.InvokeAsync(() => OnPeerGoodbye(session!));
                 return;
@@ -1271,12 +1300,6 @@ public partial class MainWindow : Window, IPairingPrompt
 
     // Cast controls ---------------------------------------------------------------------
 
-    // Set while the controls are being redrawn from a settings record, so the handlers below do
-    // not mistake it for the user moving a control and send it straight back.
-    private bool _renderingCast;
-
-    /// <summary>Shows or hides the cast tab for the device page that is open and redraws its
-    /// controls. The tab is there only while that device is casting to this PC.</summary>
     private void RefreshCastSection()
     {
         var cast = _castSession;
@@ -1287,74 +1310,11 @@ public partial class MainWindow : Window, IPairingPrompt
             if (CastSection.Visibility == Visibility.Visible) SelectSection(Section.Chat);
             return;
         }
-
-        var settings = cast!.Settings;
-        _renderingCast = true;
         CastStateText.Text = $"{DeviceNameText.Text}'s screen is showing on this PC.";
-        CastQualitySlider.Value = settings.Quality;
-        CastQualityLabel.Text = $"Quality {settings.Quality} — 0 is smooth, 100 is sharp";
-        CastAudioCheck.IsChecked = settings.Audio;
-        BuildCastPlacementChoices(settings);
-        _renderingCast = false;
+        CastControlsPanel.Render(cast!.Settings);
     }
 
-    /// <summary>One choice per place this PC can put the window: a window, each monitor full
-    /// screen, and all of them at once.</summary>
-    private void BuildCastPlacementChoices(CastSettings settings)
-    {
-        CastPlacementList.Children.Clear();
-        var choices = new List<(string Label, CastPlacement Placement)>
-        {
-            ("A window", settings.Placement with { Mode = CastPlacementMode.Window })
-        };
-        foreach (var monitor in settings.Monitors)
-        {
-            choices.Add(($"{monitor.Name}, full screen",
-                settings.Placement with { Mode = CastPlacementMode.Fullscreen, MonitorId = monitor.Id }));
-        }
-        if (settings.Monitors.Count > 1)
-            choices.Add(("Across every monitor", settings.Placement with { Mode = CastPlacementMode.AllMonitors }));
-
-        foreach (var (label, placement) in choices)
-        {
-            var button = new RadioButton
-            {
-                Content = label,
-                FontSize = 14,
-                Margin = new Thickness(0, 4, 0, 0),
-                Foreground = Brush("TextPrimary"),
-                GroupName = "CastPlacement",
-                IsChecked = PlacementMatches(placement, settings.Placement)
-            };
-            button.Checked += (_, _) =>
-            {
-                if (_renderingCast) return;
-                SendCastSettings(s => s with { Placement = placement });
-            };
-            CastPlacementList.Children.Add(button);
-        }
-    }
-
-    private static bool PlacementMatches(CastPlacement choice, CastPlacement current) =>
-        choice.Mode == current.Mode &&
-        (choice.Mode != CastPlacementMode.Fullscreen || choice.MonitorId == current.MonitorId);
-
-    private void CastQualitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        var quality = (int)e.NewValue;
-        CastQualityLabel.Text = $"Quality {quality} — 0 is smooth, 100 is sharp";
-        if (_renderingCast) return;
-        SendCastSettings(s => s with { Quality = quality });
-    }
-
-    private void CastAudioCheck_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_renderingCast) return;
-        var audio = CastAudioCheck.IsChecked == true;
-        SendCastSettings(s => s with { Audio = audio });
-    }
-
-    private void CastStopButton_Click(object sender, RoutedEventArgs e)
+    private void StopCastFromPc()
     {
         var cast = _castSession;
         if (cast == null) return;
@@ -1397,16 +1357,26 @@ public partial class MainWindow : Window, IPairingPrompt
         cast.SettingsCorrected += settings => Dispatcher.InvokeAsync(() =>
         {
             RefreshCastSection();
-            _ = session.SendAsync(new CastSettingsMessage(message.CastId, settings));
+            if (_meshPeerUuid == peerUuid && _meshSession is { } active)
+                _ = active.SendAsync(new CastSettingsMessage(message.CastId, settings));
         });
         cast.Ended += reason => Dispatcher.InvokeAsync(() =>
         {
             if (_castSession?.CastId != message.CastId) return;
             _castSession = null;
             RefreshCastSection();
-            _ = session.SendAsync(new CastStopMessage(message.CastId, reason));
+            if (_meshPeerUuid == peerUuid && _meshSession is { } active)
+                _ = active.SendAsync(new CastStopMessage(message.CastId, reason));
         });
 
+        cast.Window.SettingsChanged += SendCastSettings;
+        cast.Window.StopRequested += StopCastFromPc;
+        cast.AudioFailed += reason => Dispatcher.InvokeAsync(() =>
+        {
+            if (_castSession?.CastId != message.CastId) return;
+            SendCastSettings(s => s with { Audio = false });
+            ShowToast(reason);
+        });
         _castSession = cast;
         cast.Start();
         RefreshCastSection();
@@ -1572,8 +1542,23 @@ public partial class MainWindow : Window, IPairingPrompt
 
     private static Brush Brush(string key) => (Brush)Application.Current.FindResource(key);
 
+    private void BindExplorer()
+    {
+        _localExplorer ??= new ExplorerEndpoint((packet, token) => _localExplorerStore.ExecuteAsync(packet, token));
+        var compatible = _openPeerUuid != null && _discovered.TryGetValue(_openPeerUuid, out var device) && device.SupportsExplorer;
+        if (_meshPeerUuid == _openPeerUuid && _explorerPeer != null)
+        {
+            _explorerPeer.RemoteSupported |= compatible;
+            compatible = _explorerPeer.RemoteSupported;
+        }
+        ExplorerSection.Bind(compatible && _meshPeerUuid == _openPeerUuid ? _explorerPeer?.Remote : null,
+            _localExplorer, _openPeerUuid == _meshPeerUuid ? _meshPeerName ?? "Connected device" : "Connected device");
+    }
+
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _explorerPeer?.Dispose();
+        _ = Task.Run(_localExplorerStore.Dispose);
         _shutdown.Cancel();
         _meshSession?.Dispose();
         _listener.Dispose();

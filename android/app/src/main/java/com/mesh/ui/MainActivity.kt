@@ -104,6 +104,19 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     // The persistent post-pairing channel to the (single) connected peer, plus what we need to
     // re-establish it.
     private var meshSession: MeshSession? = null
+    private var explorerPeer: ExplorerPeer? = null
+    private val localExplorerStore by lazy { ExplorerStorage.store(this) }
+    internal val localExplorer: ExplorerEndpoint by lazy { ExplorerEndpoint { localExplorerStore.execute(it) } }
+    internal fun remoteExplorer(uuid: String): ExplorerEndpoint? =
+        if (meshPeerUuid == uuid && meshSession?.state == MeshSessionState.CONNECTED) explorerPeer?.remote else null
+    internal fun supportsExplorer(uuid: String): Boolean {
+        val discovered = devices.firstOrNull { it.uuid == uuid }?.supportsExplorer == true
+        if (uuid == meshPeerUuid) {
+            if (discovered) explorerPeer?.remoteSupported = true
+            return discovered || explorerPeer?.remoteSupported == true
+        }
+        return discovered
+    }
     private var meshPeerUuid: String? = null
     private var meshPeerName: String? = null
     private var meshPeerEndpoint: Pair<String, Int> = "" to 0
@@ -213,11 +226,15 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     }
 
     override fun onDestroy() {
+        explorerPeer?.close()
+        localExplorerStore.close()
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { localExplorerStore.dispose() }
         super.onDestroy()
         stopCast("The phone closed Mesh.")
         listener?.close() // unblocks accept(); the loop exits
         discovery.stop()
         meshSession?.let(::closeInBackground)
+        explorerPeer?.close(); explorerPeer = null
         meshSession = null
         MeshConnectionService.stop(this)
     }
@@ -557,6 +574,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         val session = meshSession ?: return
         stopCast("The connection to the device ended.")
         userDisconnected = true
+        explorerPeer?.close(); explorerPeer = null
         meshSession = null
         meshReconnectTarget = null
         setStatus("Not connected")
@@ -580,6 +598,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         if (session !== meshSession) return // a replaced/closed session
         stopCast("The connection to the device ended.", notifyPeer = false)
         userDisconnected = true
+        explorerPeer?.close(); explorerPeer = null
         meshSession = null
         meshReconnectTarget = null
         setStatus("Disconnected by $meshPeerName")
@@ -603,6 +622,8 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         val transport = session.detachTransport()
         val previous = meshSession
         val previousPeerUuid = meshPeerUuid
+        if (castPeerUuid != null && castPeerUuid != peerUuid)
+            stopCast("Connected to another device.")
 
         // Handlers go into fromTransport itself so they are attached before its read loop
         // starts: a clip the peer sends right after reconnecting can never hit a missing handler.
@@ -616,6 +637,8 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
                 lifecycleScope.launch(Dispatchers.Main) { onMeshSessionStateChanged(current, state) }
             })
         meshSession = current
+        explorerPeer?.close()
+        explorerPeer = ExplorerPeer(ExplorerStorage.store(this)) { packet -> current.send(ExplorerMessage(packet)) }
         meshPeerUuid = peerUuid
         meshPeerName = peerName
         meshPeerEndpoint = peerEndpoint
@@ -660,12 +683,9 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
             MeshSessionState.DISCONNECTED -> "Disconnected from $name"
         })
         rebuildDeviceRows()
-        if (state != MeshSessionState.CONNECTED) {
-            // A cast rides on the control plane for its settings and its stop; without it there
-            // is nothing to steer the cast with.
-            stopCast("The connection to the device ended.", notifyPeer = false)
-        }
-        if (state == MeshSessionState.DISCONNECTED) ensureMeshReconnect(session)
+        // The independent media connection and projection survive a transient control outage.
+        // Explicit Disconnect/Goodbye, revoked consent and activity destruction still stop it.
+        if (state == MeshSessionState.DISCONNECTED) { explorerPeer?.close(); explorerPeer = null; ensureMeshReconnect(session) }
     }
 
     /**
@@ -936,7 +956,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     private var castConsent: Intent? = null
     private var castReady: CastReady? = null
     private var castProjection: MediaProjection? = null
-    private var castChannel: CastChannel? = null
+    private var castChannel: CastSender? = null
     private var caster: ScreenCaster? = null
 
     /** The settings both devices last agreed on, or null while no cast runs. The controls on the
@@ -1038,8 +1058,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         castSettings = settings
 
         if (previous?.quality != settings.quality) {
-            val metrics = screenMetrics()
-            caster?.applyProfile(CastQuality.profileFor(settings.quality, metrics.widthPixels, metrics.heightPixels))
+            caster?.applyQuality(settings.quality)
         }
         if (previous?.audio != settings.audio) applyCastAudio(settings.audio)
 
@@ -1123,7 +1142,11 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
                 runCatching { projection.stop() }
                 return@launch
             }
-            castChannel = channel
+            val sender = CastSender(channel, reconnect = {
+                val latestEndpoint = withContext(Dispatchers.Main) { resolvePeerEndpoint(peerUuid, meshPeerEndpoint) }
+                CastChannel.connect(identityPair, latestEndpoint.first, ready.port, ready.token)
+            })
+            castChannel = sender
 
             val metrics = screenMetrics()
             val settings = castSettings ?: CastSettings(
@@ -1132,12 +1155,13 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
                 monitors = emptyList())
             castSettings = settings
 
-            val screenCaster = ScreenCaster(projection, channel, lifecycleScope, metrics.densityDpi)
+            val screenCaster = ScreenCaster(projection, sender, lifecycleScope, metrics.densityDpi)
+            sender.onReconnected = { lifecycleScope.launch(Dispatchers.Main) { screenCaster.requestKeyframe() } }
             screenCaster.onEnded = { reason ->
                 runOnUiThread { stopCast(reason) }
             }
             caster = screenCaster
-            screenCaster.start(CastQuality.profileFor(settings.quality, metrics.widthPixels, metrics.heightPixels))
+            screenCaster.start(settings.quality, metrics.widthPixels, metrics.heightPixels)
             if (settings.audio) applyCastAudio(true)
             refreshCastControls()
         }
@@ -1184,6 +1208,11 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     private fun onMeshMessageReceived(message: MeshMessage, peerUuid: String, peerName: String, session: MeshSession) {
         // Called on MeshSession's read loop (IO thread); lifecycleScope.launch marshals to Main.
         when (message) {
+            is ExplorerMessage -> {
+                lifecycleScope.launch(Dispatchers.Main) {
+                    if (session === meshSession) explorerPeer?.receive(message.packet)
+                }
+            }
             is Goodbye -> lifecycleScope.launch(Dispatchers.Main) { onPeerGoodbye(session) }
             is ChatSend -> lifecycleScope.launch(Dispatchers.Main) { onChatSendReceived(message, peerUuid, peerName) }
             is ChatHistorySync -> lifecycleScope.launch(Dispatchers.Main) { onChatHistorySyncReceived(message, peerUuid) }

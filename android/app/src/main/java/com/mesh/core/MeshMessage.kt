@@ -56,6 +56,10 @@ sealed class MeshMessage {
 
         fun write(output: DataOutputStream, message: MeshMessage) {
             when (message) {
+                is ExplorerMessage -> {
+                    PairingProtocol.writeByte(output, 0x0B)
+                    ExplorerProtocol.write(output, message.packet)
+                }
                 is ChatSend -> {
                     PairingProtocol.writeByte(output, CHAT_SEND_TAG)
                     PairingProtocol.writeString(output, message.id)
@@ -113,6 +117,7 @@ sealed class MeshMessage {
         fun read(input: DataInputStream): MeshMessage {
             val tag = PairingProtocol.readByte(input)
             return when (tag) {
+                0x0B -> ExplorerMessage(ExplorerProtocol.read(input))
                 CHAT_SEND_TAG -> {
                     val id = PairingProtocol.readString(input)
                     val timestamp = input.readLong()

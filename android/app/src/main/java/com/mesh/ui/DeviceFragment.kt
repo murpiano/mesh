@@ -38,6 +38,7 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
     private var chatLabel: TextView? = null
     private var explorerLabel: TextView? = null
     private var castLabel: TextView? = null
+    private var pendingSection: Section? = null
 
     private val mainActivity: MainActivity get() = requireActivity() as MainActivity
 
@@ -78,12 +79,26 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
         castLabel = null
     }
 
+    override fun onResume() {
+        super.onResume()
+        val section = pendingSection
+        pendingSection = null
+        if (section != null) selectSection(section)
+        refreshConnectionState()
+    }
+
     private enum class Section { CHAT, EXPLORER, CAST }
 
     private fun selectSection(section: Section) {
+        // Connection/cast callbacks also arrive while another app is being shared. Defer
+        // navigation until the fragment is mutable again instead of losing saved state.
+        if (!isAdded || childFragmentManager.isStateSaved) {
+            pendingSection = section
+            return
+        }
         val fragment = when (section) {
             Section.CHAT -> ChatFragment.newInstance(peerUuid)
-            Section.EXPLORER -> ExplorerFragment()
+            Section.EXPLORER -> ExplorerFragment.newInstance(peerUuid)
             Section.CAST -> CastControlsFragment.newInstance(peerUuid)
         }
         childFragmentManager.beginTransaction().replace(R.id.deviceChildContainer, fragment).commit()

@@ -1,6 +1,7 @@
 package com.mesh.core
 
 import kotlinx.coroutines.async
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.runBlocking
@@ -30,6 +31,41 @@ class CastChannelLoopbackTest {
     }
 
     private fun sampleFrame() = CastFrame(CastFrameType.VIDEO_KEY, 42, byteArrayOf(9, 8, 7))
+
+    @Test
+    fun `concurrent audio and video writes preserve whole frames`() = runBlocking {
+        CastChannelListener.start(idA, "concurrent", IdentityStore.fingerprint(idB.first)).use { listener ->
+            coroutineScope {
+                val accepted = async { listener.accept() }
+                CastChannel.connect(idB, "127.0.0.1", listener.port, "concurrent").use { sender ->
+                    withTimeout(10_000) { accepted.await() }.use { receiver ->
+                        val videoPayload = ByteArray(128 * 1024) { (it % 251).toByte() }
+                        val audioPayload = ByteArray(4096) { (it % 127).toByte() }
+                        val received = async(Dispatchers.IO) {
+                            withTimeout(10_000) {
+                                val timestamps = mutableSetOf<Long>()
+                                repeat(64) {
+                                    val frame = receiver.readFrame()
+                                    assertArrayEquals(
+                                        if (frame.type == CastFrameType.VIDEO_DELTA) videoPayload else audioPayload,
+                                        frame.payload)
+                                    timestamps.add(frame.timestampUs)
+                                }
+                                assertEquals(64, timestamps.size)
+                            }
+                        }
+                        val video = async(Dispatchers.IO) {
+                            repeat(32) { sender.writeFrame(CastFrame(CastFrameType.VIDEO_DELTA, it.toLong(), videoPayload)) }
+                        }
+                        val audio = async(Dispatchers.IO) {
+                            repeat(32) { sender.writeFrame(CastFrame(CastFrameType.AUDIO_DATA, 1000L + it, audioPayload)) }
+                        }
+                        video.await(); audio.await(); received.await()
+                    }
+                }
+            }
+        }
+    }
 
     @Test
     fun `frame from the expected peer with the right token arrives`() = runBlocking {

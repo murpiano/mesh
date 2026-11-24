@@ -14,29 +14,25 @@ data class CastProfile(
 /**
  * The one control the user has over the picture, turned into encoder settings.
  *
- * 0 is the smooth end: every frame the screen produces, scaled down so the bitrate goes into
- * keeping up with motion. 100 is the sharp end: the screen's own resolution and few frames, so
- * the bitrate goes into detail — small text and sheet music, which is what this scale exists
- * for. Everything in between moves both at once.
+ * 0 favors motion at 60 fps. From the middle of the scale, retain every source pixel;
+ * the upper half spends more bits per frame as the frame rate falls towards 30 fps.
  */
 object CastQuality {
-    /** Beyond this a LAN starts to matter more than the encoder, and no phone screen needs it. */
-    const val MAX_BITRATE = 20_000_000
+    /** Bound network load while allowing detailed phone screens and motion on a local LAN. */
+    const val MAX_BITRATE = 32_000_000
 
     /** Below this even a still page looks mushy after a scene change. */
     const val MIN_BITRATE = 1_000_000
 
     private const val SMOOTH_FRAME_RATE = 60
-    private const val SHARP_FRAME_RATE = 10
+    private const val SHARP_FRAME_RATE = 30
 
-    /** The long side the smooth end scales down to: a 4K phone screen at 60 fps is bitrate spent
-     * on pixels nobody is reading. */
+    /** Keep a lighter 60 fps option, but stop downscaling at the default quality of 50. */
     private const val SMOOTH_LONG_SIDE = 1920
 
-    /** Bits per pixel per frame, at the smooth and the sharp end. Sharp spends four times as
-     * much on each pixel, which is where readable text comes from. */
-    private const val SMOOTH_BITS_PER_PIXEL = 0.05
-    private const val SHARP_BITS_PER_PIXEL = 0.20
+    /** A higher motion budget avoids smearing text and fine detail during scrolling. */
+    private const val SMOOTH_BITS_PER_PIXEL = 0.10
+    private const val SHARP_BITS_PER_PIXEL = 0.30
 
     fun profileFor(quality: Int, screenWidth: Int, screenHeight: Int): CastProfile {
         val q = quality.coerceIn(CastSettings.MIN_QUALITY, CastSettings.MAX_QUALITY) / 100.0
@@ -47,7 +43,7 @@ object CastQuality {
         // Never scale up: a screen already smaller than the cap stays as it is at every point on
         // the scale.
         val longSide = if (nativeLongSide <= SMOOTH_LONG_SIDE) nativeLongSide
-        else (SMOOTH_LONG_SIDE + (nativeLongSide - SMOOTH_LONG_SIDE) * q).roundToInt()
+        else (SMOOTH_LONG_SIDE + (nativeLongSide - SMOOTH_LONG_SIDE) * (q * 2).coerceAtMost(1.0)).roundToInt()
         val scale = longSide.toDouble() / nativeLongSide
         val width = even((screenWidth * scale).roundToInt())
         val height = even((screenHeight * scale).roundToInt())
@@ -56,8 +52,8 @@ object CastQuality {
         val bitrate = (width.toLong() * height * frameRate * bitsPerPixel).toLong()
             .coerceIn(MIN_BITRATE.toLong(), MAX_BITRATE.toLong()).toInt()
 
-        // A still page settles faster when keyframes come often; motion does not need them.
-        val keyframeIntervalSeconds = if (q >= 0.5) 1 else 2
+        // The receiver can discard a stale GOP and recover within one second at any quality.
+        val keyframeIntervalSeconds = 1
 
         return CastProfile(width, height, frameRate, bitrate, keyframeIntervalSeconds)
     }

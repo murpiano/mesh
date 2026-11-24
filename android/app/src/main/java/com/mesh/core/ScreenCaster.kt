@@ -7,12 +7,14 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.os.Bundle
+import android.os.Build
 import android.view.Surface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -27,7 +29,7 @@ import kotlinx.coroutines.launch
  */
 class ScreenCaster(
     private val projection: MediaProjection,
-    private val channel: CastChannel,
+    private val channel: CastFrameWriter,
     private val scope: CoroutineScope,
     private val screenDpi: Int
 ) {
@@ -39,19 +41,64 @@ class ScreenCaster(
     private var inputSurface: Surface? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var pump: Job? = null
+    private val profileUpdates = Channel<CastProfile>(Channel.CONFLATED)
+    private var reconfigure: Job? = null
     private var profile: CastProfile? = null
+    private var quality = 50
+    private var captureWidth = 0
+    private var captureHeight = 0
     private var stopped = false
+    @Volatile private var capturedVisible = true
+    @Volatile private var waitingForVisibleKeyframe = false
+    private var audioRequested = false
+    private val visibilityChanges = Channel<Boolean>(Channel.CONFLATED)
+    private var visibilityWorker: Job? = null
     private val audio = AudioCaster(projection, channel, scope)
 
     private val projectionCallback = object : MediaProjection.Callback() {
+        override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
+            if (stopped || capturedVisible == isVisible) return
+            capturedVisible = isVisible
+            waitingForVisibleKeyframe = true
+            visibilityChanges.trySend(isVisible)
+        }
+
+        override fun onCapturedContentResize(width: Int, height: Int) {
+            if (stopped || width <= 0 || height <= 0 || (captureWidth == width && captureHeight == height)) return
+            captureWidth = width
+            captureHeight = height
+            applyProfile(CastQuality.profileFor(quality, width, height))
+        }
+
         override fun onStop() {
             if (!stopped) end("The phone stopped sharing its screen.")
         }
     }
 
-    fun start(profile: CastProfile) {
+    fun start(quality: Int, width: Int, height: Int) {
+        this.quality = quality
+        captureWidth = width
+        captureHeight = height
+        visibilityWorker = scope.launch {
+            for (visible in visibilityChanges) {
+                try {
+                    channel.writeFrame(CastFrame(if (visible) CastFrameType.CAPTURE_RESUMED else CastFrameType.CAPTURE_PAUSED, 0, byteArrayOf()))
+                    if (visible) requestKeyframe()
+                    if (visible && audioRequested) startAudio() else audio.stop()
+                    DebugLog.write("ScreenCaster: capture visible=$visible")
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { end("The connection to the other device dropped."); break }
+            }
+        }
         projection.registerCallback(projectionCallback, null)
-        startEncoder(profile)
+        startEncoder(CastQuality.profileFor(quality, width, height))
+        if (!stopped) reconfigure = scope.launch {
+            // Finish each rebuild before applying the latest slider value. Concurrent rebuilds
+            // can otherwise tear down the encoder another update has just started.
+            for (next in profileUpdates) {
+                if (!stopped) updateEncoder(next)
+            }
+        }
     }
 
     /**
@@ -60,6 +107,15 @@ class ScreenCaster(
      * configuration the receiver needs before it can decode anything.
      */
     fun applyProfile(next: CastProfile) {
+        if (!stopped) profileUpdates.trySend(next)
+    }
+
+    fun applyQuality(next: Int) {
+        quality = next
+        applyProfile(CastQuality.profileFor(next, captureWidth, captureHeight))
+    }
+
+    private suspend fun updateEncoder(next: CastProfile) {
         val current = profile
         if (current == next) return
         if (current != null &&
@@ -70,35 +126,51 @@ class ScreenCaster(
             profile = next
             runCatching {
                 codec?.setParameters(Bundle().apply {
-                    putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, next.bitrate)
+                    val range = codec?.codecInfo?.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)?.videoCapabilities?.bitrateRange
+                    putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, range?.clamp(next.bitrate) ?: next.bitrate)
                 })
             }
             return
         }
-        scope.launch { restart(next) }
+        restart(next)
     }
 
     /** The screen rotated or otherwise changed size: the encoder has to be rebuilt around the
      * new dimensions, exactly as a resolution change from the quality scale is. */
     fun applyScreenSize(quality: Int, screenWidth: Int, screenHeight: Int) {
-        scope.launch { restart(CastQuality.profileFor(quality, screenWidth, screenHeight)) }
+        // On Android 14+, projection callbacks report the actual captured app, which may have
+        // different bounds from this activity or the phone's complete display.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        this.quality = quality
+        captureWidth = screenWidth
+        captureHeight = screenHeight
+        applyProfile(CastQuality.profileFor(quality, screenWidth, screenHeight))
     }
 
     /** Switches the phone's sound on or off while the cast runs. Only apps that allow being
      * captured are heard — see [AudioCaster]. */
     fun setAudioEnabled(enabled: Boolean) {
+        audioRequested = enabled
         if (!audio.isSupported) return
-        if (enabled) {
-            runCatching { audio.start() }.onFailure {
-                end("The phone could not capture its audio: ${it.message ?: it.javaClass.simpleName}")
-            }
-        } else {
-            audio.stop()
+        if (enabled && capturedVisible) startAudio() else audio.stop()
+    }
+
+    private fun startAudio() {
+        runCatching { audio.start() }.onFailure {
+            end("The phone could not capture its audio: ${it.message ?: it.javaClass.simpleName}")
         }
+    }
+
+    fun requestKeyframe() {
+        runCatching { codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) }
     }
 
     fun stop() {
         stopped = true
+        visibilityChanges.close()
+        visibilityWorker?.cancel()
+        profileUpdates.close()
+        reconfigure?.cancel()
         audio.stop()
         // Cancel the pump and let its finally block release the codec; don't wait here since
         // stop() may be called from the main thread and blocking for up to 100 ms is undesirable.
@@ -121,20 +193,33 @@ class ScreenCaster(
     private fun startEncoder(next: CastProfile) {
         profile = next
         try {
+            val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            codec = encoder
+            val capabilities = encoder.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            val bitrate = capabilities.videoCapabilities.bitrateRange.clamp(next.bitrate)
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, next.width, next.height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, next.bitrate)
+                setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+                // Give changing scenes a variable bitrate budget when the encoder supports it.
+                if (capabilities.encoderCapabilities.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR))
+                    setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
                 setInteger(MediaFormat.KEY_FRAME_RATE, next.frameRate)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, next.keyframeIntervalSeconds)
+                setInteger(MediaFormat.KEY_LATENCY, 0)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    // KEY_FRAME_RATE alone does not throttle a surface-input encoder.
+                    setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, next.frameRate.toFloat())
+                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                }
             }
-            val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             val surface = encoder.createInputSurface()
-            encoder.start()
-
-            codec = encoder
             inputSurface = surface
-            virtualDisplay = projection.createVirtualDisplay(
+            encoder.start()
+            DebugLog.write("ScreenCaster: ${encoder.name} ${next.width}x${next.height} ${next.frameRate}fps bitrate=$bitrate quality=$quality")
+
+            val display = virtualDisplay
+            if (display == null) virtualDisplay = projection.createVirtualDisplay(
                 "mesh-cast",
                 next.width,
                 next.height,
@@ -143,10 +228,15 @@ class ScreenCaster(
                 surface,
                 null,
                 null)
+            else {
+                // Android 14+ permits createVirtualDisplay only once per projection consent.
+                // Keep the capture alive and replace only the encoder's input surface.
+                display.resize(next.width, next.height, screenDpi)
+                display.surface = surface
+            }
             pump = scope.launch(Dispatchers.IO) { pumpFrames(encoder) }
         } catch (e: Exception) {
             // pump was never started, so clean up the partial encoder directly
-            runCatching { virtualDisplay?.release() }; virtualDisplay = null
             runCatching { codec?.stop() }; runCatching { codec?.release() }; codec = null
             runCatching { inputSurface?.release() }; inputSurface = null
             end("The phone could not start encoding: ${e.message ?: e.javaClass.simpleName}")
@@ -178,6 +268,11 @@ class ScreenCaster(
                 info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 -> CastFrameType.VIDEO_KEY
                 else -> CastFrameType.VIDEO_DELTA
             }
+            if (type != CastFrameType.VIDEO_CONFIG) {
+                if (!capturedVisible) continue
+                if (waitingForVisibleKeyframe && type != CastFrameType.VIDEO_KEY) continue
+                if (type == CastFrameType.VIDEO_KEY) waitingForVisibleKeyframe = false
+            }
             try {
                 channel.writeFrame(CastFrame(type, info.presentationTimeUs, payload))
             } catch (e: CancellationException) {
@@ -199,17 +294,20 @@ class ScreenCaster(
     private suspend fun releaseEncoder() {
         val job = pump
         pump = null
-        runCatching { virtualDisplay?.release() }
-        virtualDisplay = null
-        runCatching { inputSurface?.release() }
-        inputSurface = null
+        runCatching { virtualDisplay?.surface = null }
         job?.cancelAndJoin()
         codec = null
+        runCatching { inputSurface?.release() }
+        inputSurface = null
     }
 
     private fun end(reason: String) {
         if (stopped) return
         stopped = true
+        visibilityChanges.close()
+        visibilityWorker?.cancel()
+        profileUpdates.close()
+        reconfigure?.cancel()
         audio.stop()
         pump?.cancel()
         pump = null

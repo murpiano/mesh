@@ -17,7 +17,9 @@ enum class CastFrameType(val tag: Int) {
 
     /** The audio codec's configuration (AAC). Sent when audio is switched on. */
     AUDIO_CONFIG(4),
-    AUDIO_DATA(5);
+    AUDIO_DATA(5),
+    CAPTURE_PAUSED(6),
+    CAPTURE_RESUMED(7);
 
     companion object {
         fun fromTag(tag: Int): CastFrameType =

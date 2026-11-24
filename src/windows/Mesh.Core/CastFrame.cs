@@ -14,7 +14,9 @@ public enum CastFrameType : byte
     VideoDelta = 3,
     /// <summary>The audio codec's configuration (AAC). Sent when audio is switched on.</summary>
     AudioConfig = 4,
-    AudioData = 5
+    AudioData = 5,
+    CapturePaused = 6,
+    CaptureResumed = 7
 }
 
 /// <summary>

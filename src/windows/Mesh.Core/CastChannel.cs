@@ -26,6 +26,7 @@ public sealed class CastChannel : IDisposable
 
     private CastChannel(TcpClient client, SslStream stream)
     {
+        client.NoDelay = true;
         _client = client;
         _stream = stream;
     }

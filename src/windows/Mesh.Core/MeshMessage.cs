@@ -41,6 +41,14 @@ public abstract class MeshMessage
     {
         switch (message)
         {
+            case ExplorerMessage explorer:
+                using (var packet = new MemoryStream())
+                {
+                    packet.WriteByte(0x0B);
+                    await ExplorerProtocol.WriteAsync(packet, explorer.Packet);
+                    await stream.WriteAsync(packet.ToArray());
+                }
+                break;
             case ChatSendMessage send:
                 await PairingProtocol.WriteByteAsync(stream, ChatSendTag);
                 await PairingProtocol.WriteStringAsync(stream, send.Id);
@@ -108,6 +116,7 @@ public abstract class MeshMessage
         var tag = await PairingProtocol.ReadByteAsync(stream);
         return tag switch
         {
+            0x0B => new ExplorerMessage(await ExplorerProtocol.ReadAsync(stream)),
             ChatSendTag => await ReadChatSendAsync(stream),
             HeartbeatTag => new HeartbeatMessage(),
             GoodbyeTag => new GoodbyeMessage(),

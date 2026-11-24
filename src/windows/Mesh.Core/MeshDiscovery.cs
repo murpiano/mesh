@@ -15,6 +15,7 @@ public class DiscoveredDevice
     /// than casting leave the TXT key out, so they are never offered it — their read loop would
     /// throw on the new message tags.</summary>
     public bool SupportsCast { get; set; }
+    public bool SupportsExplorer { get; set; }
 }
 
 /// <summary>Raised/reported when mDNS cannot be used (no interface, socket blocked, ...).</summary>
@@ -89,6 +90,7 @@ public class MeshDiscovery : IDisposable
             profile.AddProperty("name", name);
             profile.AddProperty("platform", platform);
             profile.AddProperty(CastTxtKey, "1");
+            profile.AddProperty("explorer", "1");
 
             _discovery!.Advertise(profile);
             EnsureStarted();
@@ -206,7 +208,7 @@ public class MeshDiscovery : IDisposable
                     if (_queriedHosts.Add(target)) hostsToQuery.Add(srv.Target);
                     continue;
                 }
-                var signature = $"{uuid}|{ip}|{srv.Port}|{props.GetValueOrDefault(CastTxtKey)}";
+                var signature = $"{uuid}|{ip}|{srv.Port}|{props.GetValueOrDefault(CastTxtKey)}|{props.GetValueOrDefault("explorer")}";
                 if (_emitted.TryGetValue(instance, out var prev) && prev == signature) continue;
                 _emitted[instance] = signature;
                 toEmit.Add(new DiscoveredDevice
@@ -216,7 +218,8 @@ public class MeshDiscovery : IDisposable
                     Platform = props.GetValueOrDefault("platform", "unknown"),
                     IpAddress = ip,
                     Port = srv.Port,
-                    SupportsCast = props.GetValueOrDefault(CastTxtKey) == "1"
+                    SupportsCast = props.GetValueOrDefault(CastTxtKey) == "1",
+                    SupportsExplorer = props.GetValueOrDefault("explorer") == "1"
                 });
             }
         }

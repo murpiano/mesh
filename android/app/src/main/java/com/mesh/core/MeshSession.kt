@@ -74,6 +74,7 @@ class MeshSession private constructor(
             // independently and robustly by the heartbeat/idle-timeout mechanism below, which
             // closes the socket on timeout and so unblocks any pending read with an IOException.
             runCatching { transport.socket.soTimeout = 0 }
+            runCatching { transport.socket.tcpNoDelay = true }
             val session = MeshSession(transport.socket, transport.input, transport.output, peerUuid, peerIp,
                 peerPort, heartbeatIntervalMs, idleTimeoutMs)
             session.onMessageReceived = onMessageReceived
@@ -109,14 +110,16 @@ class MeshSession private constructor(
         sendMutex.withLock {
             val out = output
             if (stateRef.get() != MeshSessionState.CONNECTED || out == null) {
+                if (message is ExplorerMessage) throw java.io.IOException("Device disconnected. File operations are never replayed.")
                 pendingSend.add(message)
                 return
             }
             try {
                 MeshMessage.write(out, message)
             } catch (e: Exception) {
-                pendingSend.add(message)
+                if (message !is ExplorerMessage) pendingSend.add(message)
                 markDisconnected()
+                if (message is ExplorerMessage) throw e
             }
         }
     }
