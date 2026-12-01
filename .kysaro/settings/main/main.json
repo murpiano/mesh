@@ -48,7 +48,8 @@
     "patterns": [
       "fixup! ",
       "squash! ",
-      "amend! "
+      "amend! ",
+      "Merge pull request "
     ]
   }
 }
