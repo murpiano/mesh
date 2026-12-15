@@ -54,7 +54,8 @@ class CastChannel private constructor(private val socket: SSLSocket) : CastFrame
             identity: Pair<X509Certificate, PrivateKey>,
             ip: String,
             port: Int,
-            token: String
+            token: String,
+            expectedFingerprint: String
         ): CastChannel = withContext(Dispatchers.IO) {
             val rawSocket = Socket()
             rawSocket.tcpNoDelay = true
@@ -65,6 +66,9 @@ class CastChannel private constructor(private val socket: SSLSocket) : CastFrame
                 try {
                     socket.soTimeout = HANDSHAKE_TIMEOUT_MS
                     socket.startHandshake()
+                    val certificate = socket.session.peerCertificates[0] as X509Certificate
+                    if (IdentityStore.fingerprint(certificate) != expectedFingerprint)
+                        throw IOException("Cast receiver certificate changed. Pair the device again.")
                     val channel = CastChannel(socket)
                     PairingProtocol.writeString(channel.output, token)
                     channel.output.flush()
@@ -134,16 +138,28 @@ class CastChannelListener private constructor(
     private val expectedFingerprint: String
 ) : Closeable {
     val port: Int get() = serverSocket.localPort
+    private val gate = Any()
+    private var closed = false
+    private var handshaking: SSLSocket? = null
 
     /** Waits for the sender. Throws when a connection turned up and was refused, so the caller
      * can log it; the listener itself stays usable. */
     suspend fun accept(): CastChannel = withContext(Dispatchers.IO) {
         val socket = serverSocket.accept() as SSLSocket
-        CastChannel.accept(socket, expectedToken, expectedFingerprint)
+        synchronized(gate) {
+            if (closed) { socket.close(); throw IOException("Cast listener closed.") }
+            handshaking = socket
+        }
+        try { CastChannel.accept(socket, expectedToken, expectedFingerprint) }
+        finally { synchronized(gate) { handshaking = null } }
     }
 
     override fun close() {
-        runCatching { serverSocket.close() }
+        synchronized(gate) {
+            closed = true
+            runCatching { serverSocket.close() }
+            runCatching { handshaking?.close() }
+        }
     }
 
     companion object {

@@ -50,10 +50,12 @@ class ScreenCaster(
     private var stopped = false
     @Volatile private var capturedVisible = true
     @Volatile private var waitingForVisibleKeyframe = false
-    private var audioRequested = false
+    @Volatile private var audioRequested = false
     private val visibilityChanges = Channel<Boolean>(Channel.CONFLATED)
     private var visibilityWorker: Job? = null
-    private val audio = AudioCaster(projection, channel, scope)
+    private val audio = AudioCaster(projection, channel, scope).apply {
+        onFailed = { reason -> audioRequested = false; onAudioFailed?.invoke(reason) }
+    }
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
@@ -151,15 +153,24 @@ class ScreenCaster(
      * captured are heard — see [AudioCaster]. */
     fun setAudioEnabled(enabled: Boolean) {
         audioRequested = enabled
-        if (!audio.isSupported) return
+        if (!audio.isSupported) {
+            audioRequested = false
+            if (enabled) onAudioFailed?.invoke("Sharing device sound requires Android 10 or later.")
+            return
+        }
         if (enabled && capturedVisible) startAudio() else audio.stop()
     }
 
     private fun startAudio() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         runCatching { audio.start() }.onFailure {
-            end("The phone could not capture its audio: ${it.message ?: it.javaClass.simpleName}")
+            audioRequested = false
+            audio.stop()
+            onAudioFailed?.invoke("The phone could not capture its audio: ${it.message ?: it.javaClass.simpleName}")
         }
     }
+
+    var onAudioFailed: ((String) -> Unit)? = null
 
     fun requestKeyframe() {
         runCatching { codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) }

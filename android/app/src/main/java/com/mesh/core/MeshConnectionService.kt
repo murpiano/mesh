@@ -24,7 +24,7 @@ class MeshConnectionService : Service() {
         private const val CHANNEL_ID = "mesh_connection"
         private const val NOTIFICATION_ID = 1
 
-        fun start(context: Context, peerName: String) {
+        fun start(context: Context, peerName: String? = null) {
             val intent = Intent(context, MeshConnectionService::class.java)
                 .putExtra(EXTRA_PEER_NAME, peerName)
             ContextCompat.startForegroundService(context, intent)
@@ -40,11 +40,11 @@ class MeshConnectionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val peerName = intent?.getStringExtra(EXTRA_PEER_NAME) ?: "device"
+        val peerName = intent?.getStringExtra(EXTRA_PEER_NAME)
         createChannelIfNeeded()
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Mesh")
-            .setContentText("Connected to $peerName")
+            .setContentText(if (peerName == null) "Ready for paired devices" else "Connected to $peerName")
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
             .setOngoing(true)
             .build()

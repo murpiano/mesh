@@ -15,6 +15,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Mesh.Core;
+using Forms = System.Windows.Forms;
 
 namespace Mesh.App;
 
@@ -75,6 +76,7 @@ public partial class MainWindow : Window, IPairingPrompt
     // merged with PairedDeviceStore (on disk) into _deviceRows, the unified list the UI binds to.
     private readonly Dictionary<string, DiscoveredDevice> _discovered = new();
     private readonly ObservableCollection<DeviceRow> _deviceRows = new();
+    private readonly Dictionary<string, DateTimeOffset> _driveAutoDialAfter = new();
     // The Settings page's blacklist, same "replace, don't mutate" convention as _deviceRows.
     private readonly ObservableCollection<BlockedDevice> _blockedRows = new();
     private readonly X509Certificate2 _identity;
@@ -83,6 +85,15 @@ public partial class MainWindow : Window, IPairingPrompt
     private readonly PairingListener _listener;
     private readonly CancellationTokenSource _shutdown = new();
     private ExplorerPeer? _explorerPeer;
+    private readonly MeshDriveManager _drives = new();
+    private readonly MeshDriveRefreshMonitor _driveRefresh;
+    private MeshWebDavBridge? _webDav;
+    private Forms.NotifyIcon? _trayIcon;
+    private bool _exitRequested;
+    private ClipboardPeer? _clipboardPeer;
+    private ControlPeer? _controlPeer;
+    private volatile bool _remoteControlAllowed;
+    private readonly SemaphoreSlim _remoteControlPromptGate = new(1, 1);
     private readonly ExplorerStore _localExplorerStore = new();
     private ExplorerEndpoint? _localExplorer;
 
@@ -183,6 +194,7 @@ public partial class MainWindow : Window, IPairingPrompt
     public MainWindow()
     {
         InitializeComponent();
+        _driveRefresh = new MeshDriveRefreshMonitor(_drives);
         Title = MeshApp.Name;
         CastControlsPanel.SettingsChanged += SendCastSettings;
         CastControlsPanel.StopRequested += StopCastFromPc;
@@ -201,13 +213,43 @@ public partial class MainWindow : Window, IPairingPrompt
         _selfUuid = DeviceIdentity.GetOrCreateUuid(Path.Combine(MeshDir, "device_id.txt"));
 
         // Port 0: the OS picks a free ephemeral port; that actual port is what we advertise.
-        _listener = new PairingListener(0);
+        _listener = PairingListener.Open(59330);
+        try { _webDav = new MeshWebDavBridge(uuid => _meshPeerUuid == uuid &&
+            _meshSession?.State == MeshSessionState.Connected ? _explorerPeer?.Remote : null); }
+        catch (Exception ex) { DebugLog.Write("WebDAV listener failed: " + ex); }
         _ = ListenLoopAsync();
         StartDiscovery();
 
+        var trayMenu = new Forms.ContextMenuStrip();
+        trayMenu.Items.Add("Открыть Mesh", null, (_, _) => Dispatcher.Invoke(RestoreFromTray));
+        trayMenu.Items.Add("Выход", null, (_, _) => Dispatcher.Invoke(() => { _exitRequested = true; Close(); }));
+        _trayIcon = new Forms.NotifyIcon
+        {
+            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application,
+            Text = MeshApp.Name,
+            ContextMenuStrip = trayMenu,
+            Visible = true
+        };
+        _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(RestoreFromTray);
+
         SourceInitialized += (_, _) => ApplyDarkTitleBar();
         Loaded += OnWindowLoaded;
+        Closing += (_, args) =>
+        {
+            if (_exitRequested) return;
+            args.Cancel = true;
+            Hide();
+            ShowInTaskbar = false;
+        };
         Closed += OnWindowClosed;
+    }
+
+    private void RestoreFromTray()
+    {
+        ShowInTaskbar = true;
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
     }
 
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
@@ -278,6 +320,7 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         _popup.Dismiss();
         ChatSection.Visibility = section == Section.Chat ? Visibility.Visible : Visibility.Collapsed;
+        ClipboardBar.Visibility = section == Section.Chat ? Visibility.Visible : Visibility.Collapsed;
         CastSection.Visibility = section == Section.Cast ? Visibility.Visible : Visibility.Collapsed;
         ExplorerSection.Visibility = section == Section.Explorer ? Visibility.Visible : Visibility.Collapsed;
         // Tag, not Background: the style's pointer triggers would lose to a background set here.
@@ -366,6 +409,15 @@ public partial class MainWindow : Window, IPairingPrompt
             return;
         }
         HandleDeviceAction(row.IsConnectedNow ? "Disconnect" : "Connect", row);
+    }
+
+    private void DeviceCast_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: DeviceRow row }) return;
+        e.Handled = true;
+        _popup.Show(new[] { "Mesh" }, _ => ShowToast("Start screen casting on the phone."),
+            enabled: _ => row.SupportsCast,
+            availableColor: (Brush)Application.Current.FindResource("TextPrimary"));
     }
 
     /// <summary>Right-click (the Android long-press): this device's actions, with its row
@@ -569,11 +621,6 @@ public partial class MainWindow : Window, IPairingPrompt
         if (confirmed) DeleteChatMessage(row.PeerUuid, row.Message.MsgId);
     }
 
-    /// <summary>Attachments aren't implemented yet (no wire protocol for binary transfer) — a
-    /// visual stand-in for the "+" menu, same as on Android.</summary>
-    private void AttachButton_Click(object sender, RoutedEventArgs e) =>
-        _popup.Show(new[] { "Image", "File" }, _ => ShowToast("Not supported yet"));
-
     private void SendButton_Click(object sender, RoutedEventArgs e) => SendFromInput();
 
     /// <summary>Enter sends; Shift+Enter starts a new line.</summary>
@@ -623,6 +670,19 @@ public partial class MainWindow : Window, IPairingPrompt
         if (device.Uuid == _selfUuid) return; // our own announcement
         _discovered[device.Uuid] = device; // same peer, possibly new IP/port after a restart
         RebuildDeviceRows();
+        if (_drives.LetterFor(device.Uuid) == null || _pairingInFlight || _userDisconnected ||
+            _meshSession?.State == MeshSessionState.Connected ||
+            _driveAutoDialAfter.GetValueOrDefault(device.Uuid) > DateTimeOffset.UtcNow) return;
+        var row = _deviceRows.FirstOrDefault(r => r.Uuid == device.Uuid && r.IsPaired && r.Port > 0);
+        if (row == null) return;
+        _driveAutoDialAfter[device.Uuid] = DateTimeOffset.UtcNow.AddSeconds(30);
+        _ = AutoConnectDriveAsync(row);
+    }
+
+    private async Task AutoConnectDriveAsync(DeviceRow row)
+    {
+        try { await ConnectOrPairAsync(row, isFirstTimePair: false); }
+        catch (Exception ex) { DebugLog.Write("Network drive automatic connect: " + ex); }
     }
 
     private void OnDeviceLost(string uuid)
@@ -797,6 +857,8 @@ public partial class MainWindow : Window, IPairingPrompt
         var session = _meshSession;
         if (session == null) return;
         _userDisconnected = true;
+        _clipboardPeer?.Dispose(); _clipboardPeer = null;
+        _controlPeer?.Dispose(); _controlPeer = null; _remoteControlAllowed = false;
         _explorerPeer?.Dispose(); _explorerPeer = null;
         _meshSession = null;
         _meshReconnectTarget = null;
@@ -816,6 +878,8 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         if (!ReferenceEquals(session, _meshSession)) return; // a replaced/disposed session
         _userDisconnected = true;
+        _clipboardPeer?.Dispose(); _clipboardPeer = null;
+        _controlPeer?.Dispose(); _controlPeer = null; _remoteControlAllowed = false;
         _explorerPeer?.Dispose(); _explorerPeer = null;
         _meshSession = null;
         _meshReconnectTarget = null;
@@ -911,6 +975,7 @@ public partial class MainWindow : Window, IPairingPrompt
     private async Task AttachMeshSessionAsync(PairingSession session, string peerUuid, string peerName,
         (string Ip, int Port) peerEndpoint)
     {
+        var sharedRoot = SharedFolder.Open(MeshDir, peerUuid);
         var (transportClient, transportStream) = session.DetachTransport();
         var previous = _meshSession;
         var previousPeerUuid = _meshPeerUuid;
@@ -925,8 +990,18 @@ public partial class MainWindow : Window, IPairingPrompt
             onMessageReceived: message => OnMeshMessageReceived(message, peerUuid, peerName, current!),
             onStateChanged: state => Dispatcher.InvokeAsync(() => OnMeshSessionStateChanged(current!, state)));
         _meshSession = current;
+        _clipboardPeer?.Dispose();
+        _controlPeer?.Dispose();
+        _remoteControlAllowed = false;
+        _clipboardPeer = new ClipboardPeer(packet => current.SendAsync(new ClipboardMessage(packet)), () =>
+        {
+            if (!System.Windows.Clipboard.ContainsText()) throw new IOException("Clipboard is not text.");
+            return System.Windows.Clipboard.GetText();
+        });
+        _controlPeer = new ControlPeer(packet => current.SendAsync(new ControlMessage(packet)),
+            (packet, token) => ServeRemoteControlAsync(current, peerName, packet, token));
         _explorerPeer?.Dispose();
-        _explorerPeer = new ExplorerPeer(new ExplorerStore(), packet => current.SendAsync(new ExplorerMessage(packet)));
+        _explorerPeer = new ExplorerPeer(new ExplorerStore(new[] { sharedRoot }), packet => current.SendAsync(new ExplorerMessage(packet)));
         _meshPeerUuid = peerUuid;
         _meshPeerName = peerName;
         _meshPeerEndpoint = peerEndpoint;
@@ -939,6 +1014,12 @@ public partial class MainWindow : Window, IPairingPrompt
             else _ = current.SendAsync(new CastSettingsMessage(runningCast.CastId, runningCast.Settings));
         }
         DebugLog.Write($"AttachMeshSessionAsync: attached session for {peerName}");
+        _driveRefresh.Start(peerUuid, _explorerPeer.Remote);
+        _ = Task.Run(async () =>
+        {
+            try { await _drives.ReconnectIfNeededAsync(peerUuid); }
+            catch (Exception ex) { DebugLog.Write("Network drive reconnect: " + ex); }
+        });
         if (ExplorerSection.Visibility == Visibility.Visible) BindExplorer();
         RebuildDeviceRows();
 
@@ -973,6 +1054,9 @@ public partial class MainWindow : Window, IPairingPrompt
         RebuildDeviceRows();
         if (state == MeshSessionState.Disconnected)
         {
+            _driveRefresh.Stop();
+            _clipboardPeer?.Dispose(); _clipboardPeer = null;
+            _controlPeer?.Dispose(); _controlPeer = null; _remoteControlAllowed = false;
             _explorerPeer?.Dispose(); _explorerPeer = null;
             if (ExplorerSection.Visibility == Visibility.Visible) BindExplorer();
             EnsureMeshReconnect(session);
@@ -1239,6 +1323,15 @@ public partial class MainWindow : Window, IPairingPrompt
         if (message is not ExplorerMessage) DebugLog.Write($"OnMeshMessageReceived: {message.GetType().Name} sessionNull={session == null}");
         switch (message)
         {
+            case ClipboardMessage clipboard:
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (ReferenceEquals(session, _meshSession)) _ = _clipboardPeer?.ReceiveAsync(clipboard.Packet);
+                });
+                return;
+            case ControlMessage control:
+                if (ReferenceEquals(session, _meshSession)) _controlPeer?.Receive(control.Packet);
+                return;
             case ExplorerMessage explorer:
                 Dispatcher.InvokeAsync(() => { if (ReferenceEquals(session, _meshSession)) _explorerPeer?.Receive(explorer.Packet); });
                 return;
@@ -1264,8 +1357,12 @@ public partial class MainWindow : Window, IPairingPrompt
                 Dispatcher.InvokeAsync(() => OnCastSettingsReceived(castSettings, session!));
                 return;
             case CastStopMessage castStop:
-                Dispatcher.InvokeAsync(() => EndCast(castStop.CastId,
-                    string.IsNullOrEmpty(castStop.Reason) ? "The other device stopped the cast." : castStop.Reason));
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (ReferenceEquals(session, _meshSession))
+                        EndCast(castStop.CastId, string.IsNullOrEmpty(castStop.Reason)
+                            ? "The other device stopped the cast." : castStop.Reason);
+                });
                 return;
             case ChatDeleteMessage delete:
                 try { ChatHistoryStore.DeleteMessage(_chatDbPath, peerUuid, delete.Id); }
@@ -1304,7 +1401,6 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         var cast = _castSession;
         var running = cast != null && cast.PeerUuid == _openPeerUuid;
-        CastSectionTab.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         if (!running)
         {
             if (CastSection.Visibility == Visibility.Visible) SelectSection(Section.Chat);
@@ -1344,6 +1440,9 @@ public partial class MainWindow : Window, IPairingPrompt
     /// a time, like the session itself.</summary>
     private void OnCastStartReceived(CastStartMessage message, string peerUuid, string peerName, MeshSession session)
     {
+        if (!ReferenceEquals(session, _meshSession) || peerUuid != _meshPeerUuid) return;
+        if (string.IsNullOrWhiteSpace(message.CastId)) return;
+        if (_castSession?.CastId == message.CastId) return;
         EndCast(_castSession?.CastId, "Another cast started.");
 
         var fingerprint = PairedDeviceStore.Find(_pairedDevicesPath, peerUuid)?.Fingerprint;
@@ -1387,6 +1486,7 @@ public partial class MainWindow : Window, IPairingPrompt
 
     private void OnCastSettingsReceived(CastSettingsMessage message, MeshSession session)
     {
+        if (!ReferenceEquals(session, _meshSession)) return;
         var cast = _castSession;
         if (cast == null || cast.CastId != message.CastId) return; // a cast that already ended
         cast.Apply(message.Settings);
@@ -1440,7 +1540,7 @@ public partial class MainWindow : Window, IPairingPrompt
             "Re-pair", "Cancel", ct);
 
     public Task<bool> ConfirmPinAsync(string peerName, string pin, CancellationToken ct) =>
-        ShowConfirmAsync("Pairing request", $"{peerName} wants to connect. Allow?\n\n{pin}", "Allow", "Deny", ct,
+        ShowConfirmAsync("Pairing request", $"Code: {pin}", "Allow", "Deny", ct,
             keepOpenOnYes: true, onCancelWhileConnecting: () => _pendingIncomingSession?.Dispose());
 
     /// <summary>Dialer side: the listener has just approved, so the "Connecting..." placeholder
@@ -1450,8 +1550,12 @@ public partial class MainWindow : Window, IPairingPrompt
         _pendingConnectingDialog?.Close();
         _pendingConnectingDialog = null;
         var answer = new TaskCompletionSource<string?>();
-        var dialog = new DarkDialog(DialogLayer, "Enter code", $"Enter the code shown on {peerName}:",
+        var dialog = new DarkDialog(DialogLayer, "Enter code", $"Code from {peerName}",
             "Submit", "Cancel", inputText: "");
+        dialog.Input!.FontSize = 28;
+        dialog.Input.MinHeight = 56;
+        dialog.Input.HorizontalContentAlignment = HorizontalAlignment.Center;
+        dialog.Input.MaxLength = 6;
         dialog.PositiveClicked += () =>
         {
             answer.TrySetResult(dialog.Input!.Text.Trim());
@@ -1545,18 +1649,99 @@ public partial class MainWindow : Window, IPairingPrompt
     private void BindExplorer()
     {
         _localExplorer ??= new ExplorerEndpoint((packet, token) => _localExplorerStore.ExecuteAsync(packet, token));
-        var compatible = _openPeerUuid != null && _discovered.TryGetValue(_openPeerUuid, out var device) && device.SupportsExplorer;
+        var compatible = _openPeerUuid != null && _discovered.TryGetValue(_openPeerUuid, out var device) && device.SupportsSharedFolder;
         if (_meshPeerUuid == _openPeerUuid && _explorerPeer != null)
         {
             _explorerPeer.RemoteSupported |= compatible;
             compatible = _explorerPeer.RemoteSupported;
         }
-        ExplorerSection.Bind(compatible && _meshPeerUuid == _openPeerUuid ? _explorerPeer?.Remote : null,
-            _localExplorer, _openPeerUuid == _meshPeerUuid ? _meshPeerName ?? "Connected device" : "Connected device");
+        var host = _openPeerUuid != null &&
+            (!_discovered.TryGetValue(_openPeerUuid, out var peer) ||
+             !peer.Platform.StartsWith("android", StringComparison.OrdinalIgnoreCase)) &&
+            SharedFolder.IsHost(_selfUuid, _openPeerUuid);
+        var shared = compatible && _meshPeerUuid == _openPeerUuid && _meshSession?.State == MeshSessionState.Connected
+            ? (host ? _explorerPeer?.Local : _explorerPeer?.Remote) : null;
+        ExplorerSection.Bind(shared, _openPeerUuid ?? "", _meshPeerName ?? "Телефон", _drives);
+    }
+
+    private async void GetClipboard_Click(object sender, RoutedEventArgs e)
+    {
+        var session = _meshSession;
+        var peer = _clipboardPeer;
+        var peerId = _openPeerUuid;
+        GetClipboardButton.IsEnabled = false;
+        ClipboardStatusText.Text = "Getting clipboard...";
+        try
+        {
+            if (session?.State != MeshSessionState.Connected || peer == null || peerId != _meshPeerUuid)
+                throw new IOException("Connect to this device first.");
+            if (peerId == null || !_discovered.TryGetValue(peerId, out var device) || !device.SupportsClipboard)
+                throw new IOException("Refresh devices and update Mesh on both devices to use clipboard sharing.");
+            var text = await peer.RequestAsync(_shutdown.Token);
+            if (!ReferenceEquals(session, _meshSession) || _openPeerUuid != peerId)
+                throw new IOException("Device changed. Request the clipboard again.");
+            System.Windows.Clipboard.SetText(text);
+            ClipboardStatusText.Text = "Clipboard received.";
+        }
+        catch (TimeoutException) { ClipboardStatusText.Text = "No reply. Open Mesh on the other device and try again."; }
+        catch (OperationCanceledException) { ClipboardStatusText.Text = "Clipboard request cancelled."; }
+        catch (Exception ex) { ClipboardStatusText.Text = ex is IOException ? ex.Message : "Cannot access the clipboard. Try again."; }
+        finally { GetClipboardButton.IsEnabled = true; }
+    }
+
+    private async Task<ControlPacket> ServeRemoteControlAsync(MeshSession session, string peerName,
+        ControlPacket request, CancellationToken token)
+    {
+        if (request.Op == ControlOp.Info) return new ControlPacket(Text: "Windows desktop");
+        if (!ReferenceEquals(session, _meshSession) || session.State != MeshSessionState.Connected)
+            throw new IOException("Device disconnected.");
+        if (!_remoteControlAllowed)
+        {
+            await _remoteControlPromptGate.WaitAsync(token);
+            try
+            {
+                if (!_remoteControlAllowed)
+                {
+                    var approved = await await Dispatcher.InvokeAsync(() => ShowConfirmAsync(
+                        "Remote control", $"Allow {peerName} to view and control this PC?",
+                        "Allow", "Deny", token));
+                    if (!approved) throw new IOException("Remote control was denied on the PC.");
+                    if (!ReferenceEquals(session, _meshSession)) throw new IOException("Device disconnected.");
+                    _remoteControlAllowed = true;
+                }
+            }
+            finally { _remoteControlPromptGate.Release(); }
+        }
+        return request.Op switch
+        {
+            ControlOp.DesktopFrame => new ControlPacket(Text: await Dispatcher.InvokeAsync(RemoteDesktopHost.CaptureJpeg)),
+            ControlOp.PointerClick => await Dispatcher.InvokeAsync(() =>
+            {
+                RemoteDesktopHost.Click((int)(request.Number >> 32), (int)request.Number,
+                    request.Arg == "right");
+                return new ControlPacket(Text: "OK");
+            }),
+            ControlOp.PointerScroll => await Dispatcher.InvokeAsync(() =>
+            {
+                RemoteDesktopHost.Scroll((int)request.Number);
+                return new ControlPacket(Text: "OK");
+            }),
+            ControlOp.TypeText => await Dispatcher.InvokeAsync(() =>
+            {
+                RemoteDesktopHost.Type(request.Text);
+                return new ControlPacket(Text: "OK");
+            }),
+            _ => throw new IOException("Remote command is unavailable.")
+        };
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _driveRefresh.Dispose();
+        _trayIcon?.Dispose();
+        _webDav?.Dispose();
+        _clipboardPeer?.Dispose();
+        _controlPeer?.Dispose();
         _explorerPeer?.Dispose();
         _ = Task.Run(_localExplorerStore.Dispose);
         _shutdown.Cancel();

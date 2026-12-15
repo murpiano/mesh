@@ -36,6 +36,7 @@ internal sealed class FakePrompt(bool pinAnswer, bool certChangedAnswer = true, 
     public string? ShownPin { get; private set; }
     public bool CertChangedShown { get; private set; }
     public bool PinShown => ShownPin != null;
+    public bool ReconnectShown { get; private set; }
 
     public async Task<bool> ConfirmCertificateChangedAsync(string peerName, CancellationToken ct)
     {
@@ -57,7 +58,11 @@ internal sealed class FakePrompt(bool pinAnswer, bool certChangedAnswer = true, 
         return pinAnswer ? session?.ComputePin() : null;
     }
 
-    public Task<bool> ConfirmReconnectAsync(string peerName, CancellationToken ct) => Task.FromResult(pinAnswer);
+    public Task<bool> ConfirmReconnectAsync(string peerName, CancellationToken ct)
+    {
+        ReconnectShown = true;
+        return Task.FromResult(pinAnswer);
+    }
 }
 
 public class PairingSessionTests(TwoIdentitiesFixture ids) : IClassFixture<TwoIdentitiesFixture>
@@ -286,8 +291,10 @@ public class PairingSessionTests(TwoIdentitiesFixture ids) : IClassFixture<TwoId
         }
     }
 
-    [Fact]
-    public async Task RunAsync_SecondConnection_IsTrustedReconnect_InBothDirections()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunAsync_SecondConnection_IsTrustedReconnect_InBothDirections(bool manual)
     {
         var storeA = TempStore();
         var storeB = TempStore();
@@ -312,17 +319,51 @@ public class PairingSessionTests(TwoIdentitiesFixture ids) : IClassFixture<TwoId
             {
                 var results = await Task.WhenAll(
                     server2.RunAsync("uuid-b", "Bravo", storeB, promptB),
-                    client2.RunAsync("uuid-a", "Alpha", storeA, promptA));
+                    client2.RunAsync("uuid-a", "Alpha", storeA, promptA, isManualConnect: manual));
                 Assert.All(results, r => Assert.Equal(PairingResult.Reconnected, r.Result));
             }
             Assert.False(promptA.PinShown);
             Assert.False(promptB.PinShown);
+            Assert.False(promptA.ReconnectShown);
+            Assert.False(promptB.ReconnectShown);
         }
         finally
         {
             File.Delete(storeA);
             File.Delete(storeB);
         }
+    }
+
+    [Fact]
+    public async Task RunAsync_BlockedTrustedManualPeer_IsRejectedWithoutPrompt()
+    {
+        var storeA = TempStore();
+        var storeB = TempStore();
+        try
+        {
+            PairedDeviceStore.Upsert(storeA, new PairedDevice {
+                Uuid = "uuid-b", Name = "Bravo", Fingerprint = IdentityStore.Fingerprint(ids.CertB),
+                LastIp = "127.0.0.1", PairedAt = DateTimeOffset.UtcNow });
+            PairedDeviceStore.Upsert(storeB, new PairedDevice {
+                Uuid = "uuid-a", Name = "Alpha", Fingerprint = IdentityStore.Fingerprint(ids.CertA),
+                LastIp = "127.0.0.1", PairedAt = DateTimeOffset.UtcNow });
+            var (server, client) = await ConnectPair(ids.CertA, ids.CertB);
+            var prompt = new FakePrompt(true);
+            using (server)
+            using (client)
+            {
+                var outgoing = client.RunAsync("uuid-b", "Bravo", storeB, new FakePrompt(true), isManualConnect: true);
+                var result = await server.RunAsync("uuid-a", "Alpha", storeA, prompt,
+                    isBlocked: uuid => uuid == "uuid-b");
+                Assert.Equal(PairingResult.PairingFailed, result.Result);
+                server.Dispose();
+                var remote = await outgoing.WaitAsync(TimeSpan.FromSeconds(15));
+                Assert.NotEqual(PairingResult.Reconnected, remote.Result);
+            }
+            Assert.False(prompt.PinShown);
+            Assert.False(prompt.ReconnectShown);
+        }
+        finally { File.Delete(storeA); File.Delete(storeB); }
     }
 
     [Fact]

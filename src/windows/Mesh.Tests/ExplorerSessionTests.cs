@@ -39,6 +39,10 @@ public sealed class ExplorerSessionTests : IClassFixture<TwoIdentitiesFixture>
             Assert.NotEqual(MeshSessionState.Connected, client.State);
             await Assert.ThrowsAnyAsync<Exception>(() => client.SendAsync(new ExplorerMessage(new(Op: ExplorerOp.Delete, Path: written.Path, Version: written.Version))));
             Assert.DoesNotContain(await client.DrainPendingSendsAsync(), p => p is ExplorerMessage);
+            await Assert.ThrowsAnyAsync<Exception>(() => client.SendAsync(new ClipboardMessage(new ClipboardPacket("late"))));
+            Assert.DoesNotContain(await client.DrainPendingSendsAsync(), p => p is ClipboardMessage);
+            await Assert.ThrowsAnyAsync<Exception>(() => client.SendAsync(new CastStartMessage("expired")));
+            Assert.DoesNotContain(await client.DrainPendingSendsAsync(), p => p is CastStartMessage);
             Assert.True(File.Exists(written.Path));
         }
         finally { server.Dispose(); client.Dispose(); peerServer.Dispose(); peerClient.Dispose(); storeServer.Dispose(); storeClient.Dispose(); Directory.Delete(root, true); }

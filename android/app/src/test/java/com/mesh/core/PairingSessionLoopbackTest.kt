@@ -43,6 +43,7 @@ class FakePrompt(
     @Volatile var shownPin: String? = null
     @Volatile var certChangedShown = false
     @Volatile var cancelled = false
+    @Volatile var reconnectShown = false
 
     override suspend fun confirmCertificateChanged(peerName: String): Boolean {
         certChangedShown = true
@@ -61,7 +62,10 @@ class FakePrompt(
         return if (pinAnswer) session?.computePin() else null
     }
 
-    override suspend fun confirmReconnect(peerName: String): Boolean = pinAnswer
+    override suspend fun confirmReconnect(peerName: String): Boolean {
+        reconnectShown = true
+        return pinAnswer
+    }
 
     private suspend fun hangUntilCancelled(): Nothing {
         try {
@@ -270,17 +274,40 @@ class PairingSessionLoopbackTest {
         } }
 
         // Roles swapped: A initiates, B is now the listener.
-        val promptA = FakePrompt(false)
-        val promptB = FakePrompt(false)
-        val (s2, c2) = connectPair(idB, idA)
-        s2.use { c2.use {
-            val results = listOf(
-                async { s2.run("uuid-b", "Bravo", daoB, promptB) },
-                async { c2.run("uuid-a", "Alpha", daoA, promptA) }).awaitAll()
-            results.forEach { assertEquals(PairingResult.RECONNECTED, it.result) }
+        for (manual in listOf(false, true)) {
+            val promptA = FakePrompt(false)
+            val promptB = FakePrompt(false)
+            val (s2, c2) = connectPair(idB, idA)
+            s2.use { c2.use {
+                val results = listOf(
+                    async { s2.run("uuid-b", "Bravo", daoB, promptB) },
+                    async { c2.run("uuid-a", "Alpha", daoA, promptA, isManualConnect = manual) }).awaitAll()
+                results.forEach { assertEquals(PairingResult.RECONNECTED, it.result) }
+            } }
+            assertNull(promptA.shownPin)
+            assertNull(promptB.shownPin)
+            assertFalse(promptA.reconnectShown)
+            assertFalse(promptB.reconnectShown)
+        }
+    }
+
+    @Test
+    fun run_blockedTrustedManualPeer_isRejectedWithoutPrompt() = runBlocking {
+        val daoA = FakeDao()
+        val daoB = FakeDao()
+        daoA.upsert(PairedDevice("uuid-b", "Bravo", IdentityStore.fingerprint(idB.first), "127.0.0.1", 1L))
+        daoB.upsert(PairedDevice("uuid-a", "Alpha", IdentityStore.fingerprint(idA.first), "127.0.0.1", 1L))
+        val prompt = FakePrompt(true)
+        val (server, client) = connectPair(idA, idB)
+        server.use { client.use {
+            val outgoing = async { client.run("uuid-b", "Bravo", daoB, FakePrompt(true), isManualConnect = true) }
+            val result = server.run("uuid-a", "Alpha", daoA, prompt, isBlocked = { it == "uuid-b" })
+            assertEquals(PairingResult.PAIRING_FAILED, result.result)
+            server.close()
+            assertNotEquals(PairingResult.RECONNECTED, withTimeout(15_000) { outgoing.await() }.result)
         } }
-        assertNull(promptA.shownPin)
-        assertNull(promptB.shownPin)
+        assertNull(prompt.shownPin)
+        assertFalse(prompt.reconnectShown)
     }
 
     @Test

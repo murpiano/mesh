@@ -99,7 +99,7 @@ public sealed class MeshSession : IDisposable
         {
             if (State != MeshSessionState.Connected || _stream == null)
             {
-                if (message is ExplorerMessage) throw new IOException("Device disconnected. File operations are never replayed.");
+                if (!message.Replayable) throw new IOException("Device disconnected.");
                 _pendingSend.Enqueue(message);
                 return;
             }
@@ -109,9 +109,9 @@ public sealed class MeshSession : IDisposable
             }
             catch
             {
-                if (message is not ExplorerMessage) _pendingSend.Enqueue(message);
+                if (message.Replayable) _pendingSend.Enqueue(message);
                 TransitionTo(MeshSessionState.Disconnected);
-                if (message is ExplorerMessage) throw;
+                if (!message.Replayable) throw;
             }
         }
         finally
@@ -164,7 +164,7 @@ public sealed class MeshSession : IDisposable
                 }
                 var message = await MeshMessage.ReadAsync(stream);
                 _lastReceivedAt = DateTimeOffset.UtcNow;
-                if (message is not ExplorerMessage) DebugLog.Write($"RunReadLoopAsync: received {message.GetType().Name}");
+                if (message.Replayable) DebugLog.Write($"RunReadLoopAsync: received {message.GetType().Name}");
                 if (message is not HeartbeatMessage)
                     MessageReceived?.Invoke(message);
             }

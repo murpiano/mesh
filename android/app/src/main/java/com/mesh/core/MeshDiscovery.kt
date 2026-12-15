@@ -15,7 +15,11 @@ data class DiscoveredDevice(
      * casting leave the TXT key out, so they are never offered it — their read loop would
      * throw on the new message tags. */
     val supportsCast: Boolean = false,
-    val supportsExplorer: Boolean = false
+    val supportsExplorer: Boolean = false,
+    val supportsSharedFolder: Boolean = false,
+    val supportsClipboard: Boolean = false,
+    val supportsCastReceiver: Boolean = false,
+    val supportsRemoteControl: Boolean = false
 )
 
 /**
@@ -60,6 +64,9 @@ class MeshDiscovery(context: Context) {
             setAttribute("platform", platform)
             setAttribute(CAST_ATTRIBUTE, "1")
             setAttribute("explorer", "1")
+            setAttribute("shared", "1")
+            setAttribute("clipboard", "1")
+            setAttribute("cast-receiver", "1")
         }
 
         val listener = object : NsdManager.RegistrationListener {
@@ -153,7 +160,11 @@ class MeshDiscovery(context: Context) {
                     }
                     if (uuid != null && host != null) {
                         onFound(DiscoveredDevice(uuid, name ?: uuid, platform, host, info.port, supportsCast,
-                            info.attributes["explorer"]?.toString(Charsets.UTF_8) == "1"))
+                            info.attributes["explorer"]?.toString(Charsets.UTF_8) == "1",
+                            info.attributes["shared"]?.toString(Charsets.UTF_8) == "1",
+                            info.attributes["clipboard"]?.toString(Charsets.UTF_8) == "1",
+                            info.attributes["cast-receiver"]?.toString(Charsets.UTF_8) == "1",
+                            info.attributes["control"]?.toString(Charsets.UTF_8) == "1"))
                     }
                     resolveNext(onFound)
                 }

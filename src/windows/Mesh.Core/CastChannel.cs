@@ -24,16 +24,18 @@ public sealed class CastChannel : IDisposable
     private readonly TcpClient _client;
     private readonly SslStream _stream;
 
-    private CastChannel(TcpClient client, SslStream stream)
+    internal CastChannel(TcpClient client, SslStream stream)
     {
         client.NoDelay = true;
         _client = client;
         _stream = stream;
     }
 
-    /// <summary>Sending side: dials the receiver's media listener and presents the token.</summary>
+    /// <summary>Sending side: dials the receiver's media listener and presents the token.
+    /// <paramref name="onMainPort"/> says that <paramref name="port"/> is the one the device takes
+    /// sessions on, so the connection has to announce what it is.</summary>
     public static async Task<CastChannel> ConnectAsync(X509Certificate2 identity, string ip, int port,
-        string token, CancellationToken ct = default)
+        string token, CancellationToken ct = default, bool onMainPort = false)
     {
         var client = new TcpClient();
         SslStream? stream = null;
@@ -44,7 +46,9 @@ public sealed class CastChannel : IDisposable
             await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
                 TargetHost = ip,
-                ClientCertificates = new X509Certificate2Collection(identity)
+                ClientCertificates = new X509Certificate2Collection(identity),
+                ApplicationProtocols = onMainPort
+                    ? new List<SslApplicationProtocol> { MeshProtocol.ChannelAlpn } : null
             }, ct).WaitAsync(HandshakeTimeout, ct);
             await PairingProtocol.WriteStringAsync(stream, token);
             await stream.FlushAsync(ct);
@@ -88,6 +92,10 @@ public sealed class CastChannel : IDisposable
     }
 
     public Task WriteFrameAsync(CastFrame frame) => CastFrame.WriteAsync(_stream, frame);
+
+    /// <summary>Keeps at most this much unsent picture in the kernel, so a slow link makes the
+    /// sender skip frames instead of falling seconds behind.</summary>
+    public int SendBufferSize { set => _client.SendBufferSize = value; }
 
     public Task<CastFrame> ReadFrameAsync() => CastFrame.ReadAsync(_stream);
 

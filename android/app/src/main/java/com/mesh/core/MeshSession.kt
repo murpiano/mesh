@@ -110,16 +110,16 @@ class MeshSession private constructor(
         sendMutex.withLock {
             val out = output
             if (stateRef.get() != MeshSessionState.CONNECTED || out == null) {
-                if (message is ExplorerMessage) throw java.io.IOException("Device disconnected. File operations are never replayed.")
+                if (!message.replayable) throw java.io.IOException("Device disconnected. Request again after reconnecting.")
                 pendingSend.add(message)
                 return
             }
             try {
                 MeshMessage.write(out, message)
             } catch (e: Exception) {
-                if (message !is ExplorerMessage) pendingSend.add(message)
+                if (message.replayable) pendingSend.add(message)
                 markDisconnected()
-                if (message is ExplorerMessage) throw e
+                if (!message.replayable) throw e
             }
         }
     }

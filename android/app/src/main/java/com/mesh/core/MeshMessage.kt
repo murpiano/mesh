@@ -23,6 +23,8 @@ import java.io.IOException
  *                       string), timestamp (8 bytes), text (as above)
  */
 sealed class MeshMessage {
+    val replayable: Boolean get() = this !is ExplorerMessage && this !is ClipboardMessage && this !is ControlMessage &&
+        this !is CastStart && this !is CastReady && this !is CastStop && this !is CastSettingsUpdate
     companion object {
         private const val CHAT_SEND_TAG = 0x01
         private const val HEARTBEAT_TAG = 0x02
@@ -56,6 +58,15 @@ sealed class MeshMessage {
 
         fun write(output: DataOutputStream, message: MeshMessage) {
             when (message) {
+                is ControlMessage -> {
+                    val body = ControlProtocol.encode(message.packet)
+                    output.writeByte(0x0C); output.writeInt(body.size); output.write(body)
+                }
+                is ClipboardMessage -> {
+                    val buffer = java.io.ByteArrayOutputStream()
+                    ClipboardProtocol.write(DataOutputStream(buffer), message.packet)
+                    output.writeByte(0x0D); output.write(buffer.toByteArray())
+                }
                 is ExplorerMessage -> {
                     PairingProtocol.writeByte(output, 0x0B)
                     ExplorerProtocol.write(output, message.packet)
@@ -117,6 +128,8 @@ sealed class MeshMessage {
         fun read(input: DataInputStream): MeshMessage {
             val tag = PairingProtocol.readByte(input)
             return when (tag) {
+                0x0C -> ControlMessage(ControlProtocol.read(input))
+                0x0D -> ClipboardMessage(ClipboardProtocol.read(input))
                 0x0B -> ExplorerMessage(ExplorerProtocol.read(input))
                 CHAT_SEND_TAG -> {
                     val id = PairingProtocol.readString(input)

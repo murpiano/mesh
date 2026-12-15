@@ -16,7 +16,20 @@ public enum CastFrameType : byte
     AudioConfig = 4,
     AudioData = 5,
     CapturePaused = 6,
-    CaptureResumed = 7
+    CaptureResumed = 7,
+    /// <summary>A pointer, key or text event for the device whose picture this is
+    /// (<see cref="RemoteInput"/>). Travels against the picture, and only to a peer that
+    /// negotiated control.</summary>
+    Input = 8,
+    /// <summary>What the picture shows: its size and where the pointer is, as
+    /// <see cref="DesktopStatus"/>.</summary>
+    Status = 9,
+    /// <summary>Terminal bytes, in either direction.</summary>
+    TerminalData = 10,
+    /// <summary>Columns and rows, two big-endian u16, from the device that shows the terminal.</summary>
+    TerminalResize = 11,
+    /// <summary>The program in the terminal ended; the payload is its exit code, big-endian i32.</summary>
+    TerminalExit = 12
 }
 
 /// <summary>

@@ -47,6 +47,12 @@ class ExplorerSessionTest {
             var refused = false
             try { client.send(ExplorerMessage(ExplorerPacket(op = ExplorerOp.DELETE, path = entry.path, version = entry.version))) } catch (_: IOException) { refused = true }
             assertTrue(refused); assertTrue(client.drainPendingSends().none { it is ExplorerMessage }); assertTrue(File(entry.path).exists())
+            refused = false
+            try { client.send(ClipboardMessage(ClipboardPacket("late"))) } catch (_: IOException) { refused = true }
+            assertTrue(refused); assertTrue(client.drainPendingSends().none { it is ClipboardMessage })
+            refused = false
+            try { client.send(CastStart("expired")) } catch (_: IOException) { refused = true }
+            assertTrue(refused); assertTrue(client.drainPendingSends().none { it is CastStart })
         } finally {
             server.close(); client.close(); serverPeer.close(); clientPeer.close(); storeServer.dispose(); storeClient.dispose(); root.deleteRecursively()
         }

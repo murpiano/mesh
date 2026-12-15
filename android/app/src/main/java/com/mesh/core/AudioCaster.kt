@@ -35,6 +35,7 @@ class AudioCaster(
     private var record: AudioRecord? = null
     private var codec: MediaCodec? = null
     private var pump: Job? = null
+    var onFailed: ((String) -> Unit)? = null
 
     val isRunning: Boolean get() = pump?.isActive == true
 
@@ -78,6 +79,8 @@ class AudioCaster(
             codec = encoder
             pump = scope.launch(Dispatchers.IO) {
                 try { pumpAudio(recorder, encoder) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { onFailed?.invoke("Audio capture failed: ${e.message ?: e.javaClass.simpleName}") }
                 finally {
                     runCatching { recorder.stop() }
                     runCatching { recorder.release() }
@@ -107,6 +110,8 @@ class AudioCaster(
         val startedAt = System.nanoTime()
         while (currentCoroutineContext().isActive) {
             val read = recorder.read(pcm, 0, pcm.size)
+            if (read < 0 && currentCoroutineContext().isActive)
+                throw java.io.IOException("Audio recorder returned error $read.")
             if (read > 0) {
                 val index = encoder.dequeueInputBuffer(TIMEOUT_US)
                 if (index >= 0) {
@@ -121,6 +126,7 @@ class AudioCaster(
                 val index = try {
                     encoder.dequeueOutputBuffer(info, 0)
                 } catch (e: IllegalStateException) {
+                    if (currentCoroutineContext().isActive) throw e
                     return // released under us by stop()
                 }
                 if (index < 0) break

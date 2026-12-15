@@ -29,6 +29,8 @@ public partial class ExplorerControl : UserControl
     private bool _cut;
     private long _lastProgress;
     private int _bindingVersion;
+    private string _bindingKey = "", _hostName = "connected device";
+    private bool _sharedFolder;
     private CancellationTokenSource? _operation;
     private string Folder { get => LocalChoice.IsChecked == true ? _localPath : _remotePath; set { if (LocalChoice.IsChecked == true) _localPath = value; else _remotePath = value; } }
     public ExplorerControl()
@@ -36,10 +38,12 @@ public partial class ExplorerControl : UserControl
         InitializeComponent();
         IsVisibleChanged += (_, _) => { if (!IsVisible) _operation?.Cancel(); };
     }
-    public void Bind(ExplorerEndpoint? remote, ExplorerEndpoint local, string peerName, string? hint = null)
+    public void Bind(ExplorerEndpoint? remote, ExplorerEndpoint local, string peerName, string? hint = null,
+        bool sharedFolder = false, string bindingKey = "", string hostName = "connected device")
     {
-        if (ReferenceEquals(_remote, remote) && _local != null) return;
-        var peerChanged = !Equals(RemoteChoice.Content, peerName);
+        if (ReferenceEquals(_remote, remote) && _local != null && _bindingKey == bindingKey) return;
+        var peerChanged = _bindingKey != bindingKey || !Equals(RemoteChoice.Content, peerName);
+        _bindingKey = bindingKey; _hostName = hostName; _sharedFolder = sharedFolder;
         if (peerChanged) _remotePath = "";
         var version = ++_bindingVersion;
         _operation?.Cancel(); _remote = remote; _local = local;
@@ -72,17 +76,24 @@ public partial class ExplorerControl : UserControl
             if (StatusText.Text == "Working...") StatusText.Text = "Ready.";
         }
     }
-    private ExplorerEndpoint RequireCurrent() => Current ?? throw new IOException("Connect to this device and update Mesh on both devices to browse files.");
+    private ExplorerEndpoint RequireCurrent() => Current ?? throw new IOException("Connect to this device and update Mesh on both devices to open the shared folder.");
     private async Task Load(string path, CancellationToken token)
     {
         var version = _bindingVersion;
         var result = await ExplorerFiles.ListAsync(RequireCurrent(), path, token);
+        if (_sharedFolder && LocalChoice.IsChecked != true && path.Length == 0)
+        {
+            if (result.Entries.Count != 1 || !result.Entries[0].Directory)
+                throw new IOException("The shared folder is unavailable. Reconnect and refresh.");
+            result = await ExplorerFiles.ListAsync(RequireCurrent(), result.Entries[0].Path, token);
+        }
         token.ThrowIfCancellationRequested();
         if (version != _bindingVersion) throw new OperationCanceledException();
         Folder = result.Path; _parent = result.Parent; PathBox.Text = result.Path;
         FileList.ItemsSource = result.Entries.Select(e => new Row(e)).ToArray();
-        UpButton.IsEnabled = Folder.Length > 0;
-        StatusText.Text = result.Entries.Count == 0 ? "Folder is empty." : $"{result.Entries.Count} items · Ctrl+C / Ctrl+X, choose a folder on either device, Ctrl+V";
+        UpButton.IsEnabled = _sharedFolder && LocalChoice.IsChecked != true ? _parent.Length > 0 : Folder.Length > 0;
+        var location = _sharedFolder && LocalChoice.IsChecked != true ? $"Stored on {_hostName}. " : "";
+        StatusText.Text = location + (result.Entries.Count == 0 ? "Folder is empty. Use Upload or New folder." : $"{result.Entries.Count} items · Ctrl+C / Ctrl+X, choose a folder, Ctrl+V");
     }
     private ExplorerEntry[] Selected() => FileList.SelectedItems.Cast<Row>().Select(r => r.Entry).ToArray();
     private ExplorerEntry One() => Selected().Length == 1 ? Selected()[0] : throw new IOException("Select one file or folder.");

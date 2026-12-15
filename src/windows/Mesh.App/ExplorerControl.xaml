@@ -14,7 +14,7 @@
  <Grid Margin="12">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <WrapPanel>
-   <RadioButton x:Name="RemoteChoice" Content="Connected device" IsChecked="True" Foreground="{StaticResource TextPrimary}" Margin="4,8,16,8" Checked="SourceChanged"/>
+   <RadioButton x:Name="RemoteChoice" Content="Shared folder" IsChecked="True" Foreground="{StaticResource TextPrimary}" Margin="4,8,16,8" Checked="SourceChanged"/>
    <RadioButton x:Name="LocalChoice" Content="This PC" Foreground="{StaticResource TextPrimary}" Margin="4,8" Checked="SourceChanged"/>
   </WrapPanel>
   <Grid Grid.Row="1" Margin="0,0,0,8">

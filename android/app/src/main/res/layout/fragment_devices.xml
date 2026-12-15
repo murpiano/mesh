@@ -27,13 +27,14 @@
             android:textSize="26sp"
             android:textStyle="bold"/>
 
-        <TextView
+        <ImageButton
             android:id="@+id/settingsButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="⚙"
-            android:textColor="@color/text_secondary"
-            android:textSize="22sp"/>
+            android:focusable="true"
+            android:contentDescription="Settings"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/ripple_rounded"
+            android:src="@drawable/ic_settings"/>
     </LinearLayout>
 
     <LinearLayout
@@ -130,6 +131,58 @@
             android:layout_height="1dp"
             android:background="@color/divider"
             android:layout_marginBottom="4dp"/>
+
+        <TextView
+            android:id="@+id/receiverHelp"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="48dp" android:textSize="14sp" android:textColor="@color/text_secondary"
+            android:accessibilityLiveRegion="polite" android:visibility="gone"/>
+
+        <TextView
+            android:id="@+id/connectionIssueText"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="48dp" android:gravity="center_vertical"
+            android:textSize="14sp" android:textColor="@color/text_secondary"
+            android:accessibilityLiveRegion="polite" android:visibility="gone"/>
+
+        <LinearLayout
+            android:id="@+id/googleCastDiscovery"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" android:visibility="gone">
+            <TextView
+                android:id="@+id/googleCastStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp" android:gravity="center_vertical"
+                android:textSize="14sp" android:textColor="@color/text_secondary"
+                android:accessibilityLiveRegion="polite"/>
+            <LinearLayout
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="end|center_vertical">
+            <Button
+                android:id="@+id/googleCastRefresh"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:minHeight="48dp" android:background="@drawable/ripple_rounded"
+                android:padding="6dp" android:text="Refresh"
+                android:textColor="@color/text_primary" android:textAllCaps="false"/>
+            <androidx.mediarouter.app.MediaRouteButton
+                android:id="@+id/googleCastButton"
+                android:layout_width="48dp" android:layout_height="48dp"
+                android:contentDescription="Choose Google Cast TV"/>
+            </LinearLayout>
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/systemCastButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:background="@drawable/ripple_rounded"
+            android:padding="6dp"
+            android:textColor="@color/text_primary"
+            android:textAllCaps="false"
+            android:text="@string/system_cast" android:visibility="gone"/>
 
         <ListView
             android:id="@+id/deviceListView"

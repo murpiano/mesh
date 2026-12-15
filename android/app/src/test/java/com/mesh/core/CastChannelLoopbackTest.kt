@@ -33,11 +33,27 @@ class CastChannelLoopbackTest {
     private fun sampleFrame() = CastFrame(CastFrameType.VIDEO_KEY, 42, byteArrayOf(9, 8, 7))
 
     @Test
+    fun `sender refuses a substituted receiver before sending the token`() = runBlocking {
+        CastChannelListener.start(idA, "private-token", IdentityStore.fingerprint(idB.first)).use { listener ->
+            supervisorScope {
+                val accepted = async { runCatching { listener.accept().close() } }
+                try {
+                    CastChannel.connect(idB, "127.0.0.1", listener.port, "private-token", IdentityStore.fingerprint(idB.first)).close()
+                    fail("A substituted receiver must not receive the token")
+                } catch (e: java.io.IOException) {
+                    org.junit.Assert.assertTrue(e.message.orEmpty().contains("certificate changed"))
+                }
+                org.junit.Assert.assertTrue(withTimeout(10_000) { accepted.await() }.isFailure)
+            }
+        }
+    }
+
+    @Test
     fun `concurrent audio and video writes preserve whole frames`() = runBlocking {
         CastChannelListener.start(idA, "concurrent", IdentityStore.fingerprint(idB.first)).use { listener ->
             coroutineScope {
                 val accepted = async { listener.accept() }
-                CastChannel.connect(idB, "127.0.0.1", listener.port, "concurrent").use { sender ->
+                CastChannel.connect(idB, "127.0.0.1", listener.port, "concurrent", IdentityStore.fingerprint(idA.first)).use { sender ->
                     withTimeout(10_000) { accepted.await() }.use { receiver ->
                         val videoPayload = ByteArray(128 * 1024) { (it % 251).toByte() }
                         val audioPayload = ByteArray(4096) { (it % 127).toByte() }
@@ -73,7 +89,7 @@ class CastChannelLoopbackTest {
         CastChannelListener.start(idA, "token-1", senderFingerprint).use { listener ->
             coroutineScope {
                 val accepted = async { listener.accept() }
-                val sender = CastChannel.connect(idB, "127.0.0.1", listener.port, "token-1")
+                val sender = CastChannel.connect(idB, "127.0.0.1", listener.port, "token-1", IdentityStore.fingerprint(idA.first))
                 val receiver = withTimeout(10_000) { accepted.await() }
 
                 sender.writeFrame(sampleFrame())
@@ -96,7 +112,7 @@ class CastChannelLoopbackTest {
             // plain scope would cancel the whole test with it instead of letting it be asserted.
             supervisorScope {
                 val refused = async { listener.accept() }
-                val impostor = CastChannel.connect(idB, "127.0.0.1", listener.port, "token-2")
+                val impostor = CastChannel.connect(idB, "127.0.0.1", listener.port, "token-2", IdentityStore.fingerprint(idA.first))
                 try {
                     withTimeout(10_000) { refused.await() }
                     fail("expected the wrong token to be refused")
@@ -106,7 +122,7 @@ class CastChannelLoopbackTest {
                 impostor.close()
 
                 val accepted = async { listener.accept() }
-                val sender = CastChannel.connect(idB, "127.0.0.1", listener.port, "token-1")
+                val sender = CastChannel.connect(idB, "127.0.0.1", listener.port, "token-1", IdentityStore.fingerprint(idA.first))
                 val receiver = withTimeout(10_000) { accepted.await() }
                 sender.writeFrame(sampleFrame())
 
@@ -124,7 +140,7 @@ class CastChannelLoopbackTest {
         CastChannelListener.start(idA, "token-1", wrongFingerprint).use { listener ->
             supervisorScope {
                 val accepted = async { listener.accept() }
-                val impostor = CastChannel.connect(idB, "127.0.0.1", listener.port, "token-1")
+                val impostor = CastChannel.connect(idB, "127.0.0.1", listener.port, "token-1", IdentityStore.fingerprint(idA.first))
                 try {
                     withTimeout(10_000) { accepted.await() }
                     fail("expected a foreign certificate to be refused")

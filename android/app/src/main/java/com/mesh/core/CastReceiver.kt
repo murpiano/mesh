@@ -1,0 +1,212 @@
+package com.mesh.core
+
+import android.media.*
+import android.view.Surface
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import java.io.Closeable
+import java.io.IOException
+import java.security.PrivateKey
+import java.security.cert.X509Certificate
+import java.nio.ByteBuffer
+
+/** Decoder resources have one owner/worker. Closing the socket unblocks a pending read. */
+class CastReceiver(
+    identity: Pair<X509Certificate, PrivateKey>, fingerprint: String,
+    private val surface: Surface, private val scope: CoroutineScope,
+    private val state: (String) -> Unit, private val size: (Int, Int) -> Unit,
+    private val audioFailure: (String) -> Unit, private val ended: (String) -> Unit
+) : Closeable {
+    val token = CastChannel.newToken()
+    private val listener = CastChannelListener.start(identity, token, fingerprint)
+    val port get() = listener.port
+    @Volatile private var closed = false
+    @Volatile private var channel: CastChannel? = null
+    @Volatile var audioEnabled = false
+    private var job: Job? = null
+    private var watchdog: Job? = null
+    @Volatile private var waitingSince = System.nanoTime()
+    @Volatile private var firstPicture = false
+
+    fun start() {
+        check(job == null)
+        watchdog = scope.launch {
+            while (isActive && !closed) {
+                delay(1000)
+                if ((channel == null || !firstPicture) && System.nanoTime() - waitingSince > 30_000_000_000L) {
+                    close(); ended("No picture from the sender within 30 seconds. Start casting again.")
+                }
+            }
+        }
+        job = scope.launch(Dispatchers.IO) {
+            try {
+                while (isActive && !closed) {
+                    state("Waiting for the sender...")
+                    val connection = try { listener.accept() } catch (e: IOException) {
+                        if (closed) break else continue
+                    }
+                    channel = connection
+                    firstPicture = false
+                    if (closed) { connection.close(); break }
+                    try {
+                        coroutineScope {
+                            // Rendezvous: at most one network frame plus decoder input buffers.
+                            val frames = Channel<CastFrame>(Channel.RENDEZVOUS)
+                            val reader = launch(Dispatchers.IO) {
+                                try { while (isActive) frames.send(connection.readFrame()) }
+                                catch (e: IOException) { frames.close(e) }
+                                finally { frames.close() }
+                            }
+                            val decoder = Decoder()
+                            try {
+                                while (isActive && !closed) {
+                                    val next = withTimeoutOrNull(10) { frames.receiveCatching() }
+                                    if (next != null) {
+                                        if (next.isClosed) break
+                                        decoder.push(next.getOrThrow())
+                                    }
+                                    decoder.drain()
+                                }
+                            } finally {
+                                connection.close(); reader.cancel(); decoder.close()
+                            }
+                        }
+                        if (!closed) state("Connection lost. Waiting for the sender to reconnect...")
+                    } finally { connection.close(); waitingSince = System.nanoTime(); channel = null }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (!closed) ended("Cannot receive this cast: ${e.message}") }
+        }
+    }
+
+    override fun close() {
+        closed = true
+        listener.close(); channel?.close(); job?.cancel(); watchdog?.cancel()
+    }
+
+    private inner class Decoder : Closeable {
+        private var video: MediaCodec? = null
+        private var audio: MediaCodec? = null
+        private var track: AudioTrack? = null
+        private var waitingKey = true
+        private var muted = true
+        private var announced = false
+        private var audioBroken = false
+
+        fun push(frame: CastFrame) {
+            when (frame.type) {
+                CastFrameType.VIDEO_CONFIG -> {
+                    release(video); video = null; waitingKey = true; announced = false
+                    val config = CastCodecConfig.video(frame.payload)
+                    val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, config.width, config.height).apply {
+                        setByteBuffer("csd-0", ByteBuffer.wrap(config.sps))
+                        setByteBuffer("csd-1", ByteBuffer.wrap(config.pps))
+                        setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, CastFrame.MAX_PAYLOAD_BYTES)
+                    }
+                    video = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).also {
+                        try { it.configure(format, surface, null, 0); it.start() }
+                        catch (e: Exception) { release(it); throw e }
+                    }
+                    size(config.width, config.height)
+                }
+                CastFrameType.VIDEO_KEY, CastFrameType.VIDEO_DELTA -> {
+                    val codec = video ?: throw IOException("Video arrived before its configuration.")
+                    if (waitingKey && frame.type != CastFrameType.VIDEO_KEY) return
+                    waitingKey = false
+                    queue(codec, frame)
+                }
+                CastFrameType.AUDIO_CONFIG -> audioWork {
+                    release(audio); audio = null; releaseTrack(); audioBroken = false
+                    val config = CastCodecConfig.audio(frame.payload)
+                    val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, config.sampleRate, config.channels).apply {
+                        setByteBuffer("csd-0", ByteBuffer.wrap(frame.payload))
+                        setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                    }
+                    audio = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).also {
+                        try { it.configure(format, null, null, 0); it.start() }
+                        catch (e: Exception) { release(it); throw e }
+                    }
+                }
+                CastFrameType.AUDIO_DATA -> if (!audioBroken) audioWork { audio?.let { queue(it, frame) } }
+                CastFrameType.CAPTURE_PAUSED -> state("Paused — return to the shared app on the sending device.")
+                CastFrameType.CAPTURE_RESUMED -> state("Receiving screen")
+            }
+        }
+
+        private fun queue(codec: MediaCodec, frame: CastFrame) {
+            // Bound stalls; never silently drop reference frames and then decode dependent ones.
+            var input = codec.dequeueInputBuffer(0)
+            var retries = 0
+            while (input < 0 && !closed && retries++ < 100) { drain(); input = codec.dequeueInputBuffer(10_000) }
+            if (closed) return
+            if (input < 0) throw IOException("The decoder stalled. Restart the cast.")
+            val buffer = codec.getInputBuffer(input) ?: throw IOException("Decoder has no input buffer.")
+            buffer.clear()
+            if (frame.payload.size > buffer.remaining()) throw IOException("Encoded frame exceeds this device's decoder limit. Lower quality.")
+            buffer.put(frame.payload)
+            codec.queueInputBuffer(input, 0, frame.payload.size, frame.timestampUs.coerceAtLeast(0), 0)
+        }
+
+        fun drain() {
+            video?.let { codec ->
+                val info = MediaCodec.BufferInfo()
+                repeat(32) {
+                    val output = codec.dequeueOutputBuffer(info, 0)
+                    if (output >= 0) {
+                        codec.releaseOutputBuffer(output, true)
+                        if (!announced) { announced = true; firstPicture = true; state("Receiving screen") }
+                    } else if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        val format = codec.outputFormat
+                        val width = if (format.containsKey("crop-right")) format.getInteger("crop-right") - format.getInteger("crop-left") + 1 else format.getInteger(MediaFormat.KEY_WIDTH)
+                        val height = if (format.containsKey("crop-bottom")) format.getInteger("crop-bottom") - format.getInteger("crop-top") + 1 else format.getInteger(MediaFormat.KEY_HEIGHT)
+                        size(width, height)
+                    } else return@let
+                }
+            }
+            if (!audioBroken) audioWork {
+                if (!audioEnabled && !muted) { track?.pause(); track?.flush(); muted = true }
+                val codec = audio ?: return@audioWork
+                val info = MediaCodec.BufferInfo()
+                repeat(32) {
+                    val output = codec.dequeueOutputBuffer(info, 0)
+                    if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        releaseTrack()
+                        val f = codec.outputFormat
+                        val channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        val rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        if (channels !in 1..2 || rate !in 8000..96000 ||
+                            (f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) != AudioFormat.ENCODING_PCM_16BIT))
+                            throw IOException("Unsupported decoded audio format.")
+                        val mask = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
+                        val minimum = AudioTrack.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT)
+                        if (minimum <= 0) throw IOException("Audio output unavailable.")
+                        track = AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
+                            .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(mask).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                            .setBufferSizeInBytes(maxOf(minimum, rate * channels * 2 / 10)).setTransferMode(AudioTrack.MODE_STREAM).build()
+                    } else if (output >= 0) {
+                        try {
+                            if (audioEnabled && info.size > 0) {
+                                val pcm = codec.getOutputBuffer(output) ?: throw IOException("Missing decoded audio.")
+                                pcm.position(info.offset); pcm.limit(info.offset + info.size)
+                                val player = track ?: throw IOException("Audio output unavailable.")
+                                if (muted) { player.play(); muted = false }
+                                // Keep latency bounded: an overloaded audio device cannot block video/control.
+                                if (player.write(pcm, info.size, AudioTrack.WRITE_NON_BLOCKING) < 0) throw IOException("Audio playback failed.")
+                            }
+                        } finally { codec.releaseOutputBuffer(output, false) }
+                    } else return@audioWork
+                }
+            }
+        }
+
+        private fun audioWork(action: () -> Unit) {
+            try { action() } catch (e: Exception) {
+                release(audio); audio = null; releaseTrack(); audioBroken = true
+                audioFailure("Sound unavailable: ${e.message}. Video continues.")
+            }
+        }
+        private fun release(codec: MediaCodec?) { runCatching { codec?.stop() }; runCatching { codec?.release() } }
+        private fun releaseTrack() { runCatching { track?.pause() }; runCatching { track?.flush() }; runCatching { track?.release() }; track = null; muted = true }
+        override fun close() { release(video); release(audio); releaseTrack() }
+    }
+}

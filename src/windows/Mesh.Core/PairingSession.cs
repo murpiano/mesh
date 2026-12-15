@@ -97,6 +97,14 @@ public sealed class PairingSession : IDisposable
     /// during pairing: the listener sees/shows the PIN, the dialer types it.</summary>
     public bool IsDialer { get; }
 
+    /// <summary>The peer is a build that understands control messages
+    /// (<see cref="MeshProtocol.Session"/>).</summary>
+    public bool SupportsControl { get; }
+
+    /// <summary>The peer did not come to pair or to talk: this connection is a picture or a
+    /// terminal channel (<see cref="MeshProtocol.Channel"/>).</summary>
+    internal bool IsChannel { get; }
+
     private PairingSession(TcpClient client, SslStream stream, X509Certificate2 localIdentity, bool isDialer)
     {
         _client = client;
@@ -106,6 +114,8 @@ public sealed class PairingSession : IDisposable
         var peerCert = stream.RemoteCertificate as X509Certificate2
             ?? new X509Certificate2(stream.RemoteCertificate!);
         PeerFingerprint = IdentityStore.Fingerprint(peerCert);
+        SupportsControl = stream.NegotiatedApplicationProtocol == MeshProtocol.SessionAlpn;
+        IsChannel = stream.NegotiatedApplicationProtocol == MeshProtocol.ChannelAlpn;
         var remote = (IPEndPoint)client.Client.RemoteEndPoint!;
         PeerIp = (remote.Address.IsIPv4MappedToIPv6 ? remote.Address.MapToIPv4() : remote.Address).ToString();
     }
@@ -126,7 +136,8 @@ public sealed class PairingSession : IDisposable
             await sslStream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
                 TargetHost = ip,
-                ClientCertificates = new X509Certificate2Collection(identity)
+                ClientCertificates = new X509Certificate2Collection(identity),
+                ApplicationProtocols = new List<SslApplicationProtocol> { MeshProtocol.SessionAlpn }
                 // NOTE: do not also set RemoteCertificateValidationCallback here -- the
                 // SslStream constructor above already supplies one, and SslStream throws
                 // InvalidOperationException if the options try to set it again.
@@ -152,8 +163,14 @@ public sealed class PairingSession : IDisposable
             sslStream = new SslStream(client.GetStream(), false,
                 (sender, cert, chain, errors) => true); // untrusted at handshake stage, per spec
 
-            await sslStream.AuthenticateAsServerAsync(identity, clientCertificateRequired: true,
-                checkCertificateRevocation: false).WaitAsync(NetworkTimeout);
+            await sslStream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificate = identity,
+                ClientCertificateRequired = true,
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                ApplicationProtocols = new List<SslApplicationProtocol>
+                    { MeshProtocol.SessionAlpn, MeshProtocol.ChannelAlpn }
+            }).WaitAsync(NetworkTimeout);
 
             return new PairingSession(client, sslStream, identity, isDialer: false);
         }
@@ -163,6 +180,66 @@ public sealed class PairingSession : IDisposable
             client.Dispose();
             throw;
         }
+    }
+
+    /// <summary>How long one address is tried alone before the next one is tried beside it. A
+    /// home address dialed from a mobile network does not answer at all, and waiting out its
+    /// timeout every time would make the one that works feel broken.</summary>
+    private static readonly TimeSpan AddressStagger = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>Connects to whichever of <paramref name="endpoints"/> answers first, preferring
+    /// the earlier ones. Throws what the last one failed with.</summary>
+    public static async Task<(PairingSession Session, MeshAddress Address)> ConnectAnyAsync(
+        X509Certificate2 identity, IReadOnlyList<MeshAddress> endpoints, CancellationToken ct = default)
+    {
+        using var race = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var running = new List<(Task<PairingSession> Task, MeshAddress Address)>();
+        Exception last = new IOException("No address is known for this device.");
+        var next = 0;
+        try
+        {
+            while (next < endpoints.Count || running.Count > 0)
+            {
+                if (next < endpoints.Count)
+                {
+                    var endpoint = endpoints[next++];
+                    running.Add((ConnectAsync(identity, endpoint.Host, endpoint.Port, race.Token), endpoint));
+                }
+                var any = Task.WhenAny(running.Select(r => r.Task));
+                if (next < endpoints.Count) await Task.WhenAny(any, Task.Delay(AddressStagger, ct));
+                else await any;
+                ct.ThrowIfCancellationRequested();
+
+                foreach (var attempt in running.Where(r => r.Task.IsCompleted).ToList())
+                {
+                    running.Remove(attempt);
+                    if (attempt.Task.IsCompletedSuccessfully) return (attempt.Task.Result, attempt.Address);
+                    last = attempt.Task.Exception?.InnerException ?? last;
+                }
+            }
+            throw last;
+        }
+        finally
+        {
+            race.Cancel();
+            // Whoever answers after the winner was picked is hung up on.
+            foreach (var (task, _) in running)
+                _ = task.ContinueWith(t =>
+                {
+                    if (t.IsCompletedSuccessfully) t.Result.Dispose();
+                    else _ = t.Exception;
+                }, TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>What a channel says first: the one-time token it was given.</summary>
+    internal Task<string> ReadChannelTokenAsync() =>
+        PairingProtocol.ReadStringAsync(_stream).WaitAsync(NetworkTimeout);
+
+    internal CastChannel DetachChannel()
+    {
+        _detached = true;
+        return new CastChannel(_client, _stream);
     }
 
     /// <summary>Protocol steps 1-2: send own uuid/name, receive the peer's.</summary>
@@ -310,14 +387,13 @@ public sealed class PairingSession : IDisposable
     /// outcome. Does not dispose the session; callers own it (<c>using</c>).
     ///
     /// The dialer and listener play different roles throughout (see <see cref="IsDialer"/>):
-    /// the listener always answers first (it is the one who sees the PIN, or who is asked
-    /// "allow this reconnect?"); the dialer waits for that answer before showing anything of its
-    /// own. <paramref name="isManualConnect"/> is the dialer's only input to this asymmetry: pass
-    /// true for a human-initiated Connect-button press, false (the default) for an automatic
-    /// background reconnect, which must stay silent on both sides.
+    /// the listener answers first during PIN pairing. Mutually trusted reconnects are silent.
+    /// <paramref name="isManualConnect"/> preserves the legacy manual acknowledgement framing;
+    /// an older listener may still ask for approval until it is updated.
     /// </summary>
     public async Task<PairingOutcome> RunAsync(string selfUuid, string selfName, string pairedDevicesPath,
-        IPairingPrompt prompt, bool isManualConnect = false, Func<string, bool>? isBlocked = null)
+        IPairingPrompt prompt, bool isManualConnect = false, Func<string, bool>? isBlocked = null,
+        Func<string, bool>? allowsUnattended = null)
     {
         PeerTrust trust;
         bool peerRequestsConfirmation;
@@ -335,22 +411,14 @@ public sealed class PairingSession : IDisposable
             trust = CheckTrust(pairedDevicesPath, PeerUuid!, PeerFingerprint);
             if (await ExchangeTrustAsync(trust == PeerTrust.Trusted))
             {
-                // Both sides already trust each other: silent, UNLESS this is a manual Connect,
-                // in which case the listener gets one lightweight yes/no (no PIN — trust is
-                // already established) before finalizing. Automatic reconnects never reach this.
+                // Mutual certificate trust authorizes reconnects, including manual ones.
+                // Preserve the acknowledgement byte for compatibility with older peers.
                 var needsConfirmation = IsDialer ? isManualConnect : peerRequestsConfirmation;
                 if (needsConfirmation)
                 {
                     if (!IsDialer)
                     {
-                        // The dialer sends nothing until it has read our answer, so anything
-                        // readable here means it hung up — the user called the Connect off on
-                        // that device, and this prompt has to go with it.
-                        var (approved, peerLeft) = await PromptUntilPeerLeavesAsync(
-                            ct => prompt.ConfirmReconnectAsync(PeerName!, ct), false);
-                        if (peerLeft) return Outcome(PairingResult.PairingFailed, "The other device cancelled.");
-                        await TrySendAsync(approved ? PairingProtocol.Yes : PairingProtocol.No);
-                        if (!approved) return Outcome(PairingResult.PairingFailed, "Declined on the other device.");
+                        await TrySendAsync(PairingProtocol.Yes);
                     }
                     else
                     {
@@ -452,13 +520,17 @@ public sealed class PairingSession : IDisposable
             return Outcome(PairingResult.PairingFailed, ex.Message);
         }
 
+        // Permission to control does not survive a re-pair; where the device can be found does.
+        var known = PairedDeviceStore.Find(pairedDevicesPath, PeerUuid!);
         PairedDeviceStore.Upsert(pairedDevicesPath, new PairedDevice
         {
             Uuid = PeerUuid!,
             Name = PeerName!,
             Fingerprint = PeerFingerprint,
             LastIp = PeerIp,
-            PairedAt = DateTimeOffset.UtcNow
+            PairedAt = DateTimeOffset.UtcNow,
+            LastPort = known?.LastPort ?? 0,
+            Address = known?.Address ?? ""
         });
         return Outcome(PairingResult.Paired, "Paired.");
     }

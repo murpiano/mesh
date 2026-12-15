@@ -102,7 +102,8 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls) {
         stateText?.text = when {
             !casting -> "This phone's screen can be shown on ${mainActivity.peerDisplayName()}."
             settings == null -> "Starting the cast..."
-            else -> "This phone's screen is on ${mainActivity.peerDisplayName()}."
+            else -> "This phone's screen is on ${mainActivity.peerDisplayName()}." +
+                mainActivity.castAudioError.takeIf { it.isNotBlank() }?.let { "\n$it Video continues." }.orEmpty()
         }
         toggleButton?.text = if (casting) "Stop casting" else "Cast this screen"
         settingsGroup?.visibility = if (casting && settings != null) View.VISIBLE else View.GONE
@@ -125,7 +126,8 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls) {
         group.removeAllViews()
 
         val choices = buildList {
-            add("A window" to settings.placement.copy(mode = CastPlacementMode.WINDOW))
+            if (settings.monitors.singleOrNull()?.id != "screen")
+                add("A window" to settings.placement.copy(mode = CastPlacementMode.WINDOW))
             for (monitor in settings.monitors) {
                 add(
                     "${monitor.name}, full screen" to settings.placement.copy(

@@ -19,13 +19,35 @@
             android:layout_gravity="center"/>
     </FrameLayout>
 
-    <TextView
-        android:id="@+id/nameText"
+    <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
+        android:orientation="vertical">
+    <TextView
+        android:id="@+id/nameText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
         android:textSize="16sp"
         android:textColor="@color/text_primary"/>
+    <TextView
+        android:id="@+id/deviceProtocol"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Google Cast"
+        android:textSize="13sp"
+        android:textColor="@color/text_secondary"
+        android:visibility="gone"/>
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/deviceCastButton"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="@drawable/ripple_rounded"
+        android:src="@drawable/ic_cast_white"
+        android:contentDescription="Cast to device"
+        android:visibility="gone"/>
 
     <!-- The transparent padding is the point: the switch is small, so taps land around it as
          often as on it, and every one of those used to open the device page instead. -->

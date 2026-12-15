@@ -15,6 +15,11 @@ public abstract class MeshMessage
     private const byte CastReadyTag = 0x08;
     private const byte CastStopTag = 0x09;
     private const byte CastSettingsTag = 0x0A;
+    private const byte ControlTag = 0x0C;
+
+    /// <summary>Whether a message that could not be sent is worth sending later, once the link is
+    /// back. False for anything whose meaning depends on the moment it was sent.</summary>
+    public virtual bool Replayable => true;
 
     /// <summary>
     /// Upper bound on a chat message's UTF-8 byte length. 1 MiB of UTF-16 code units expands to
@@ -41,11 +46,27 @@ public abstract class MeshMessage
     {
         switch (message)
         {
+            case ClipboardMessage clipboard:
+                using (var packet = new MemoryStream())
+                {
+                    packet.WriteByte(0x0D);
+                    await ClipboardProtocol.WriteAsync(packet, clipboard.Packet);
+                    await stream.WriteAsync(packet.ToArray());
+                }
+                break;
             case ExplorerMessage explorer:
                 using (var packet = new MemoryStream())
                 {
                     packet.WriteByte(0x0B);
                     await ExplorerProtocol.WriteAsync(packet, explorer.Packet);
+                    await stream.WriteAsync(packet.ToArray());
+                }
+                break;
+            case ControlMessage control:
+                using (var packet = new MemoryStream())
+                {
+                    packet.WriteByte(ControlTag);
+                    await ControlProtocol.WriteAsync(packet, control.Packet);
                     await stream.WriteAsync(packet.ToArray());
                 }
                 break;
@@ -116,7 +137,9 @@ public abstract class MeshMessage
         var tag = await PairingProtocol.ReadByteAsync(stream);
         return tag switch
         {
+            0x0D => new ClipboardMessage(await ClipboardProtocol.ReadAsync(stream)),
             0x0B => new ExplorerMessage(await ExplorerProtocol.ReadAsync(stream)),
+            ControlTag => new ControlMessage(await ControlProtocol.ReadAsync(stream)),
             ChatSendTag => await ReadChatSendAsync(stream),
             HeartbeatTag => new HeartbeatMessage(),
             GoodbyeTag => new GoodbyeMessage(),
@@ -264,6 +287,7 @@ public sealed class ChatDeleteMessage(string id) : MeshMessage
 /// already ended is easy to drop.</summary>
 public sealed class CastStartMessage(string castId) : MeshMessage
 {
+    public override bool Replayable => false;
     public string CastId { get; } = castId;
 }
 
@@ -272,6 +296,7 @@ public sealed class CastStartMessage(string castId) : MeshMessage
 /// device on the network from walking into a listener that is briefly open.</summary>
 public sealed class CastReadyMessage(string castId, int port, string token) : MeshMessage
 {
+    public override bool Replayable => false;
     public string CastId { get; } = castId;
     public int Port { get; } = port;
     public string Token { get; } = token;
@@ -283,6 +308,7 @@ public sealed class CastReadyMessage(string castId, int port, string token) : Me
 /// corrected one.</summary>
 public sealed class CastSettingsMessage(string castId, CastSettings settings) : MeshMessage
 {
+    public override bool Replayable => false;
     public string CastId { get; } = castId;
     public CastSettings Settings { get; } = settings;
 }
@@ -291,6 +317,7 @@ public sealed class CastSettingsMessage(string castId, CastSettings settings) : 
 /// it is not empty — an empty one means "the person on this side stopped it".</summary>
 public sealed class CastStopMessage(string castId, string reason) : MeshMessage
 {
+    public override bool Replayable => false;
     public string CastId { get; } = castId;
     public string Reason { get; } = reason;
 }

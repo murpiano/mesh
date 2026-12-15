@@ -10,5 +10,7 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationIcon>../../../resources/logo/mesh-logo.ico</ApplicationIcon>
   </PropertyGroup>
 </Project>

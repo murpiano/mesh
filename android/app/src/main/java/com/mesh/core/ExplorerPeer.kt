@@ -16,6 +16,7 @@ class ExplorerEndpoint(private val request: suspend (ExplorerPacket) -> Explorer
 }
 
 class ExplorerPeer(private val store: ExplorerStore, private val send: suspend (ExplorerPacket) -> Unit) : Closeable {
+    val local = ExplorerEndpoint { store.execute(it) }
     var remoteSupported = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pending = ConcurrentHashMap<String, CompletableDeferred<ExplorerPacket>>()

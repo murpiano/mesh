@@ -1,13 +1,19 @@
 package com.mesh.ui
 
+import android.content.ActivityNotFoundException
+import android.app.AlertDialog
+import android.content.Intent
+import android.provider.Settings
 import android.os.Bundle
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ListView
 import android.widget.TextView
 import androidx.fragment.app.Fragment
@@ -25,6 +31,8 @@ import com.mesh.R
 class DevicesFragment : Fragment(R.layout.fragment_devices) {
     private var listView: ListView? = null
     private var errorBanner: View? = null
+    private var castDialog: AlertDialog? = null
+    private var systemVideoRoutes: SystemVideoRoutes? = null
     private lateinit var adapter: DeviceRowAdapter
 
     private val mainActivity: MainActivity get() = requireActivity() as MainActivity
@@ -37,9 +45,16 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
 
         adapter = DeviceRowAdapter(mainActivity)
         list.adapter = adapter
+        if (!mainActivity.isTelevision) {
+            systemVideoRoutes = SystemVideoRoutes(requireContext()) { view.post { renderDeviceList() } }
+            systemVideoRoutes?.start()
+        }
         view.findViewById<Button>(R.id.refreshButton).setOnClickListener { mainActivity.startDiscovery() }
         view.findViewById<View>(R.id.meshTitle).setOnClickListener { mainActivity.openDevicesPage() }
         view.findViewById<View>(R.id.settingsButton).setOnClickListener { mainActivity.openSettingsPage() }
+        view.findViewById<View>(R.id.googleCastRefresh).setOnClickListener { mainActivity.googleCast?.controller?.retry() }
+        view.findViewById<View>(R.id.googleCastDiscovery).visibility = View.GONE
+        view.findViewById<View>(R.id.systemCastButton).visibility = View.GONE
 
         // The "Status" column (header + every row's dot) is exactly as wide as the word
         // "Devices" in the (now centered) card title above it, so the header never wraps and the
@@ -64,10 +79,15 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
         }
 
         renderDeviceList()
+        renderStatus()
         renderErrorBanner()
     }
 
     override fun onDestroyView() {
+        castDialog?.dismiss()
+        castDialog = null
+        systemVideoRoutes?.stop()
+        systemVideoRoutes = null
         super.onDestroyView()
         // See ChatFragment.onDestroyView — a popup is a separate overlay window and needs an
         // explicit dismiss when this screen's view goes away.
@@ -76,15 +96,110 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
         errorBanner = null
     }
 
+    private fun showCastOptions() {
+        castDialog?.dismiss()
+        castDialog = AlertDialog.Builder(requireContext(), R.style.DarkAlertDialog)
+            .setTitle(R.string.system_cast)
+            .setItems(arrayOf(getString(R.string.cast_miracast), getString(R.string.cast_google))) { _, choice ->
+                if (choice == 0) showMiracastHelp()
+                else view?.findViewById<androidx.mediarouter.app.MediaRouteButton>(R.id.googleCastButton)?.performClick()
+            }
+            .setNegativeButton(R.string.cast_cancel, null)
+            .show().also(::styleCastActions)
+    }
+
+    private fun showDeviceCastOptions(row: DeviceRow) {
+        castDialog?.dismiss()
+        val labels = arrayOf("Mesh screen", getString(R.string.cast_google), getString(R.string.cast_miracast))
+        val enabled = booleanArrayOf(row.supportsCast && row.isConnectedNow,
+            row.googleCastRouteId != null, row.systemCastRouteId != null)
+        val adapter = object : ArrayAdapter<String>(requireContext(), android.R.layout.simple_list_item_1, labels) {
+            override fun isEnabled(position: Int) = enabled[position]
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                super.getView(position, convertView, parent).also {
+                    it.alpha = if (enabled[position]) 1f else 0.4f
+                }
+        }
+        castDialog = AlertDialog.Builder(requireContext(), R.style.DarkAlertDialog)
+            .setTitle(row.name)
+            .setAdapter(adapter) { _, choice ->
+                when (choice) {
+                    0 -> if (enabled[0]) mainActivity.startCast(row.uuid)
+                    1 -> row.googleCastRouteId?.let { mainActivity.googleCast?.open(it) }
+                    2 -> row.systemCastRouteId?.let { route ->
+                        try { systemVideoRoutes?.select(route) }
+                        catch (_: Exception) { showCastUnavailable() }
+                    }
+                }
+            }
+            .setNegativeButton(R.string.cast_cancel, null)
+            .show().also(::styleCastActions)
+    }
+
+    private fun showMiracastHelp() {
+        castDialog?.dismiss()
+        castDialog = AlertDialog.Builder(requireContext(), R.style.DarkAlertDialog)
+            .setTitle(R.string.cast_miracast)
+            .setMessage(R.string.cast_miracast_help)
+            .setPositiveButton(R.string.cast_open_settings) { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
+                } catch (_: ActivityNotFoundException) {
+                    showCastUnavailable()
+                } catch (_: SecurityException) {
+                    showCastUnavailable()
+                }
+            }
+            .setNegativeButton(R.string.cast_cancel, null)
+            .show().also(::styleCastActions)
+    }
+
+    private fun showCastUnavailable() {
+        castDialog = AlertDialog.Builder(requireContext(), R.style.DarkAlertDialog)
+            .setTitle(R.string.cast_miracast)
+            .setMessage(R.string.system_cast_unavailable)
+            .setNegativeButton(R.string.cast_cancel, null)
+            .show().also(::styleCastActions)
+    }
+
+    private fun styleCastActions(dialog: AlertDialog) {
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(dialog.context.getColor(DarkPopup.colorFor("Open")))
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(dialog.context.getColor(DarkPopup.colorFor("Cancel")))
+    }
+
     fun renderDeviceList() {
-        adapter.rows = mainActivity.deviceRows
+        val rows = mainActivity.displayDeviceRows.toMutableList()
+        for (route in systemVideoRoutes?.list().orEmpty()) {
+            val index = rows.indexOfFirst { it.isTelevision && it.name.equals(route.name, ignoreCase = true) }
+            if (index >= 0) rows[index] = rows[index].copy(systemCastRouteId = route.id)
+            else rows += DeviceRow("system-cast:${route.id}", route.name, true, false,
+                false, false, "", 0, isTelevision = true, systemCastRouteId = route.id)
+        }
+        adapter.rows = rows.sortedBy { it.name.lowercase() }
         adapter.notifyDataSetChanged()
     }
 
-    /** No UI left to update — the status line was removed (the device table already shows
-     * connection state); kept as a no-op so [MainActivity.setStatus]'s callers don't need their
-     * own special-casing. */
-    fun renderStatus() {}
+    /** Receiver instructions and its last result; connection state remains in the table. */
+    fun renderStatus() {
+        view?.findViewById<TextView>(R.id.connectionIssueText)?.apply {
+            val issue = mainActivity.statusMessage
+            text = issue
+            visibility = if (issue.startsWith("Connection failed") || issue.startsWith("Pairing failed") ||
+                issue.startsWith("Startup failed") || issue.startsWith("Device address unavailable"))
+                View.VISIBLE else View.GONE
+        }
+        view?.findViewById<androidx.mediarouter.app.MediaRouteButton>(R.id.googleCastButton)?.let {
+            mainActivity.googleCast?.controller?.bindButton(it)
+        }
+        view?.findViewById<TextView>(R.id.googleCastStatus)?.text = mainActivity.googleCast?.let {
+            it.fileStatus.ifBlank { it.controller.status }
+        } ?: ""
+        val help = view?.findViewById<TextView>(R.id.receiverHelp) ?: return
+        help.text = mainActivity.lastCastResult.ifBlank {
+            if (mainActivity.isTelevision) "Keep Mesh open. Pair with this TV once, then choose Cast this screen on your phone. Paired devices are accepted automatically. Back stops playback; Unpair revokes access." else getString(R.string.cast_routes_help)
+        }
+        help.visibility = if (mainActivity.isTelevision && help.text.isNotEmpty()) View.VISIBLE else View.GONE
+    }
 
     fun renderErrorBanner() {
         errorBanner?.visibility = if (mainActivity.mdnsErrorVisible) View.VISIBLE else View.GONE
@@ -111,6 +226,10 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
             val row = rows[position]
 
             view.findViewById<TextView>(R.id.nameText).text = row.name
+            view.findViewById<TextView>(R.id.deviceProtocol).apply {
+                visibility = if (row.isGoogleCastOnly || row.isSystemCastOnly) View.VISIBLE else View.GONE
+                text = if (row.isSystemCastOnly) "Wireless display" else "Google Cast"
+            }
             val stateText = view.findViewById<TextView>(R.id.stateText)
             stateText.text = row.stateLabel
             if (stateWidthPx > 0) {
@@ -127,6 +246,15 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
             // cancels a connection still being made, or disconnects from this screen; the rest
             // of the row opens the device.
             val toggle = view.findViewById<FrameLayout>(R.id.connectToggle)
+            toggle.visibility = if (row.isGoogleCastOnly || row.isSystemCastOnly) View.GONE else View.VISIBLE
+            view.findViewById<ImageButton>(R.id.deviceCastButton).apply {
+                visibility = if (row.isTelevision || row.supportsCast) View.VISIBLE else View.GONE
+                contentDescription = "Cast to ${row.name}"
+                setOnClickListener {
+                    (mainActivity.supportFragmentManager.findFragmentById(R.id.fragmentContainer) as? DevicesFragment)
+                        ?.showDeviceCastOptions(row)
+                }
+            }
             val track = view.findViewById<FrameLayout>(R.id.toggleTrack)
             val mark = view.findViewById<TextView>(R.id.toggleMark)
             val switchOn = row.isSwitchOn
@@ -137,6 +265,11 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
                 gravity = (if (switchOn) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
             }
             toggle.setOnClickListener {
+                if (row.isGoogleCastOnly || row.isSystemCastOnly) {
+                    if (row.isSwitchOn) mainActivity.googleCast?.controller?.disconnect()
+                    else row.googleCastRouteId?.let { mainActivity.googleCast?.open(it) }
+                    return@setOnClickListener
+                }
                 when {
                     // Flicked off while the connection is still being made: abort that attempt.
                     row.isConnecting -> mainActivity.cancelPendingConnect()
@@ -149,14 +282,27 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
             // isActivated, not a background colour: the row's drawable (row_selector) carries
             // both the highlight and the press ripple, and a colour set here would hide them.
             view.isActivated = row.uuid == selectedUuid
+            view.isFocusable = true
+            toggle.contentDescription = if (row.isConnectedNow) "Disconnect ${row.name}" else "Connect to ${row.name}"
 
             // Tap opens the device's page; only meaningful once paired (an unpaired device has
             // no chat/history to show there — see the popup below for how to pair it).
-            view.setOnClickListener { if (row.isPaired) mainActivity.openDevicePage(row.uuid, row.name) }
+            view.setOnClickListener {
+                if (row.isGoogleCastOnly || row.isSystemCastOnly) {
+                    (mainActivity.supportFragmentManager.findFragmentById(R.id.fragmentContainer) as? DevicesFragment)
+                        ?.showDeviceCastOptions(row)
+                }
+                else if (row.isPaired) mainActivity.openDevicePage(row.uuid, row.name)
+            }
 
             // Long-press highlights this row and opens its popup, centered on screen (see
             // DarkPopup.show), until it's dismissed.
             view.setOnLongClickListener {
+                if (row.isGoogleCastOnly || row.isSystemCastOnly) {
+                    (mainActivity.supportFragmentManager.findFragmentById(R.id.fragmentContainer) as? DevicesFragment)
+                        ?.showDeviceCastOptions(row)
+                    return@setOnLongClickListener true
+                }
                 selectedUuid = row.uuid
                 notifyDataSetChanged()
                 DarkPopup.show(

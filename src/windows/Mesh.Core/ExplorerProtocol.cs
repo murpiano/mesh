@@ -8,7 +8,11 @@ public sealed record ExplorerEntry(string Name, string Path, bool Directory, lon
 public sealed record ExplorerPacket(string Id = "", ExplorerOp Op = ExplorerOp.List, bool Reply = false,
     string Path = "", string Target = "", long Offset = 0, long Size = 0, string Version = "",
     byte[]? Data = null, IReadOnlyList<ExplorerEntry>? Entries = null, string Error = "");
-public sealed class ExplorerMessage(ExplorerPacket packet) : MeshMessage { public ExplorerPacket Packet { get; } = packet; }
+public sealed class ExplorerMessage(ExplorerPacket packet) : MeshMessage
+{
+    public ExplorerPacket Packet { get; } = packet;
+    public override bool Replayable => false;
+}
 
 /// <summary>Version 1 explorer RPC, inside the authenticated session. Big endian, bounded frames.</summary>
 public static class ExplorerProtocol

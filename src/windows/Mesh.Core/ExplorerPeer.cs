@@ -22,10 +22,12 @@ public sealed class ExplorerPeer : IDisposable
     private readonly Channel<ExplorerPacket> _requests = Channel.CreateBounded<ExplorerPacket>(32);
     private readonly CancellationTokenSource _lifetime = new();
     public ExplorerEndpoint Remote { get; }
+    public ExplorerEndpoint Local { get; }
     public bool RemoteSupported { get; set; }
     public ExplorerPeer(ExplorerStore store, Func<ExplorerPacket, Task> send)
     {
         _store = store; _send = send;
+        Local = new ExplorerEndpoint((packet, token) => _store.ExecuteAsync(packet, token));
         Remote = new ExplorerEndpoint(RequestAsync);
         _ = Task.Run(ServeAsync);
     }

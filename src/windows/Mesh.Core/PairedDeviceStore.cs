@@ -45,6 +45,20 @@ public static class PairedDeviceStore
         }
     }
 
+    /// <summary>Changes one record in place. False when the device is not paired.</summary>
+    public static bool Update(string path, string uuid, Action<PairedDevice> change)
+    {
+        lock (WriteLock)
+        {
+            var devices = Load(path);
+            var device = devices.FirstOrDefault(d => d.Uuid == uuid);
+            if (device == null) return false;
+            change(device);
+            Save(path, devices);
+            return true;
+        }
+    }
+
     /// <summary>Removes the local trust record for <paramref name="uuid"/>, if any. Local-only:
     /// the peer's own record of us is untouched, so it still shows us as paired until it next
     /// tries to connect and our (now-missing) record forces a fresh PIN pairing.</summary>
