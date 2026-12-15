@@ -81,6 +81,7 @@ public sealed class MeshSession : IDisposable
         int peerPort, Action<MeshMessage>? onMessageReceived = null, Action<MeshSessionState>? onStateChanged = null,
         TimeSpan? heartbeatInterval = null, TimeSpan? idleTimeout = null)
     {
+        client.NoDelay = true;
         var session = new MeshSession(client, stream, peerUuid, peerIp, peerPort,
             heartbeatInterval ?? HeartbeatInterval, idleTimeout ?? IdleTimeout);
         if (onMessageReceived != null) session.MessageReceived += onMessageReceived;
@@ -98,6 +99,7 @@ public sealed class MeshSession : IDisposable
         {
             if (State != MeshSessionState.Connected || _stream == null)
             {
+                if (!message.Replayable) throw new IOException("Device disconnected.");
                 _pendingSend.Enqueue(message);
                 return;
             }
@@ -107,8 +109,9 @@ public sealed class MeshSession : IDisposable
             }
             catch
             {
-                _pendingSend.Enqueue(message);
+                if (message.Replayable) _pendingSend.Enqueue(message);
                 TransitionTo(MeshSessionState.Disconnected);
+                if (!message.Replayable) throw;
             }
         }
         finally
@@ -161,7 +164,7 @@ public sealed class MeshSession : IDisposable
                 }
                 var message = await MeshMessage.ReadAsync(stream);
                 _lastReceivedAt = DateTimeOffset.UtcNow;
-                DebugLog.Write($"RunReadLoopAsync: received {message.GetType().Name}");
+                if (message.Replayable) DebugLog.Write($"RunReadLoopAsync: received {message.GetType().Name}");
                 if (message is not HeartbeatMessage)
                     MessageReceived?.Invoke(message);
             }

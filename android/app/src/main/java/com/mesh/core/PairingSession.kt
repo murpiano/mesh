@@ -361,36 +361,13 @@ class PairingSession private constructor(
             val mutuallyTrusted = exchangeTrust(trust == PeerTrust.TRUSTED)
             DebugLog.write("PairingSession.run: mutuallyTrusted=$mutuallyTrusted")
             if (mutuallyTrusted) {
-                // Both sides already trust each other: silent, UNLESS this is a manual Connect,
-                // in which case the listener gets one lightweight yes/no (no PIN — trust is
-                // already established) before finalizing. Automatic reconnects never reach this.
+                // Mutual certificate trust authorizes manual reconnects too. Keep the
+                // acknowledgement byte so older dialers remain compatible.
                 val needsConfirmation = if (isDialer) isManualConnect else peerRequestsConfirmation
                 if (needsConfirmation) {
                     if (!isDialer) {
-                        // The dialer sends nothing until it has read our answer, so anything
-                        // readable here means it hung up — the user called the Connect off on
-                        // that device, and this prompt has to go with it.
-                        val (approved, peerLeft) = promptUntilPeerLeaves(false) {
-                            try {
-                                prompt.confirmReconnect(peerName!!)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                false
-                            }
-                        }
-                        if (peerLeft) {
-                            close()
-                            return outcome(PairingResult.PAIRING_FAILED, "The other device cancelled.")
-                        }
-                        runCatching {
-                            withContext(Dispatchers.IO) {
-                                PairingProtocol.writeByte(output, if (approved) PairingProtocol.YES else PairingProtocol.NO)
-                            }
-                        }
-                        if (!approved) {
-                            close()
-                            return outcome(PairingResult.PAIRING_FAILED, "Declined on the other device.")
+                        withContext(Dispatchers.IO) {
+                            PairingProtocol.writeByte(output, PairingProtocol.YES)
                         }
                     } else {
                         val verdict = withContext(Dispatchers.IO) { PairingProtocol.readByte(input) }

@@ -4,9 +4,15 @@ import android.Manifest
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Environment
 import android.os.Bundle
+import android.util.DisplayMetrics
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,6 +23,7 @@ import androidx.lifecycle.lifecycleScope
 import com.mesh.BuildConfig
 import com.mesh.R
 import com.mesh.core.*
+import com.mesh.cast.GoogleCastUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -37,6 +44,22 @@ import java.util.UUID
  * on its IO threads and are marshalled onto Main via lifecycleScope.launch(Dispatchers.Main).
  */
 class MainActivity : AppCompatActivity(), PairingPrompt {
+    internal var googleCast: GoogleCastUi? = null
+        private set
+    internal val displayDeviceRows: List<DeviceRow> get() {
+        val routes = googleCast?.controller?.routes ?: emptyList()
+        val matched = mutableSetOf<String>()
+        val meshRows = deviceRows.map { row ->
+            val route = routes.firstOrNull { row.isTelevision &&
+                ((row.ipAddress.isNotBlank() && it.ipAddress == row.ipAddress) ||
+                    it.name.equals(row.name, ignoreCase = true)) }
+            if (route != null) { matched += route.id; row.copy(googleCastRouteId = route.id) } else row
+        }
+        return meshRows + routes.filterNot { it.id in matched }.map {
+            DeviceRow("google-cast:${it.id}", it.name, true, false, it.connected,
+                it.connecting, it.ipAddress, 0, googleCastRouteId = it.id, isTelevision = true)
+        }
+    }
     companion object {
         /** Chat texts longer than this are neither stored nor sent. Shared with the desktop app
          * through MeshMessage, so both ends draw the line in the same place. */
@@ -99,6 +122,24 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     // The persistent post-pairing channel to the (single) connected peer, plus what we need to
     // re-establish it.
     private var meshSession: MeshSession? = null
+    private var explorerPeer: ExplorerPeer? = null
+    private var clipboardPeer: ClipboardPeer? = null
+    private var controlPeer: ControlPeer? = null
+    private val localExplorerStore by lazy { ExplorerStorage.store(this) }
+    internal val localExplorer: ExplorerEndpoint by lazy { ExplorerEndpoint { localExplorerStore.execute(it) } }
+    internal fun remoteExplorer(uuid: String): ExplorerEndpoint? =
+        if (meshPeerUuid == uuid && meshSession?.state == MeshSessionState.CONNECTED)
+            explorerPeer?.local
+        else null
+    internal fun sharedFolderHost(uuid: String): String = "this phone"
+    internal fun supportsExplorer(uuid: String): Boolean {
+        val discovered = devices.firstOrNull { it.uuid == uuid }?.supportsSharedFolder == true
+        if (uuid == meshPeerUuid) {
+            if (discovered) explorerPeer?.remoteSupported = true
+            return discovered || explorerPeer?.remoteSupported == true
+        }
+        return discovered
+    }
     private var meshPeerUuid: String? = null
     private var meshPeerName: String? = null
     private var meshPeerEndpoint: Pair<String, Int> = "" to 0
@@ -157,8 +198,19 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         DebugLog.init(this)
+        if (ExplorerStorage.permitted(this)) {
+            runCatching { SharedFolder.openVisible(Environment.getExternalStorageDirectory()) }
+                .onFailure { setStatus(it.message ?: "Cannot create the Mesh folder.") }
+        }
 
         discovery = MeshDiscovery(this)
+        if (!isTelevision) {
+            googleCast = GoogleCastUi(this) {
+                devicesFragment()?.renderDeviceList()
+                devicesFragment()?.renderStatus()
+            }
+            googleCast?.controller?.initialize()
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
                 PackageManager.PERMISSION_GRANTED
@@ -198,6 +250,12 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
             setStatus("")
             rebuildDeviceRows()
             startDiscovery()
+            // Keep the pairing listener responsive while the user is in another app. A mapped
+            // Windows drive must be reachable before a session is already connected.
+            try {
+                if (dao().all().isNotEmpty()) MeshConnectionService.start(this@MainActivity)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { setStatus("Background connection unavailable: ${e.message}") }
 
             // Listen for incoming pairing for the Activity's lifetime: one connection at a
             // time, then back to listening. Handlers run on Main (prompts need it).
@@ -208,12 +266,32 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     }
 
     override fun onDestroy() {
+        googleCast?.close(); googleCast = null
+        stopReceiving("Mesh was closed.")
+        clipboardPeer?.close()
+        controlPeer?.close()
+        explorerPeer?.close()
+        localExplorerStore.close()
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { localExplorerStore.dispose() }
         super.onDestroy()
+        stopCast("The phone closed Mesh.")
         listener?.close() // unblocks accept(); the loop exits
         discovery.stop()
         meshSession?.let(::closeInBackground)
+        explorerPeer?.close(); explorerPeer = null
         meshSession = null
         MeshConnectionService.stop(this)
+    }
+
+    override fun onStop() {
+        googleCast?.controller?.setVisible(false)
+        stopReceiving("The receiver left Mesh.")
+        super.onStop()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        googleCast?.controller?.setVisible(true)
     }
 
     private fun showFragment(fragment: Fragment) {
@@ -258,7 +336,8 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
                 setStatus(msg)
             }
         }
-        discovery.advertise(uuid, selfName, "android", port, onError)
+        val platform = if (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION) "android-tv" else "android"
+        discovery.advertise(uuid, selfName, platform, port, onError)
         discovery.startBrowsing(
             onFound = { device -> runOnUiThread { onDeviceFound(device) } },
             onLost = { lostUuid -> runOnUiThread { onDeviceLost(lostUuid) } },
@@ -311,10 +390,12 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
                     name = record?.name ?: discovered?.name ?: uuid,
                     isOnline = discovered != null,
                     isPaired = record != null,
-                    isConnectedNow = record != null && meshPeerUuid == uuid && meshSession != null,
+                    isConnectedNow = record != null && meshPeerUuid == uuid && meshSession?.state == MeshSessionState.CONNECTED,
                     isConnecting = connectingUuid == uuid,
                     ipAddress = discovered?.ipAddress ?: record?.lastIp ?: "",
-                    port = discovered?.port ?: 0
+                    port = discovered?.port ?: if (record?.lastIp?.isNotBlank() == true) 59330 else 0,
+                    supportsCast = discovered?.let { it.supportsCastReceiver || (it.platform == "windows" && it.supportsCast) } == true,
+                    isTelevision = discovered?.platform == "android-tv"
                 )
             }.sortedBy { it.name.lowercase() }
 
@@ -381,22 +462,23 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
 
     internal fun pairDevice(uuid: String) = connectOrPair(uuid, isFirstTimePair = true)
 
-    /** Connect button on an already-paired row: manual trusted reconnect, listener gets a
-     * lightweight "allow?" prompt (see [confirmReconnect]), no PIN. */
+    /** Connect button on an already-paired row: certificate-authenticated, no extra prompt. */
     internal fun connectDevice(uuid: String) = connectOrPair(uuid, isFirstTimePair = false)
 
     /**
      * Shared by [pairDevice] and [connectDevice]: both are the dialer side of a manual,
-     * human-initiated Connect (`isManualConnect = true`), which is what makes the already-paired
-     * case prompt the listener at all — background reconnects never do. Mirrors Windows'
-     * ConnectOrPairAsync.
+     * human-initiated Connect. The manual intent byte remains for older peers;
+     * updated peers silently accept mutually trusted certificates.
      */
     private fun connectOrPair(uuid: String, isFirstTimePair: Boolean) {
         val id = identity ?: return
         val self = selfUuid ?: return
         if (pairingInFlight) return
         val row = deviceRows.firstOrNull { it.uuid == uuid } ?: return
-        if (row.port <= 0) return // not currently reachable over mDNS
+        if (row.port <= 0) {
+            setStatus("Device address unavailable. Refresh devices and try again.")
+            return
+        }
         setPairingInFlight(true)
         connectingUuid = uuid
         rebuildDeviceRows()
@@ -548,7 +630,11 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
      */
     internal fun disconnectMeshSession() {
         val session = meshSession ?: return
+        stopCast("The connection to the device ended.")
         userDisconnected = true
+        clipboardPeer?.close(); clipboardPeer = null
+        controlPeer?.close(); controlPeer = null
+        explorerPeer?.close(); explorerPeer = null
         meshSession = null
         meshReconnectTarget = null
         setStatus("Not connected")
@@ -570,7 +656,11 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
      * until the user reconnects, same as our own disconnectMeshSession(). */
     private fun onPeerGoodbye(session: MeshSession) {
         if (session !== meshSession) return // a replaced/closed session
+        stopCast("The connection to the device ended.", notifyPeer = false)
         userDisconnected = true
+        clipboardPeer?.close(); clipboardPeer = null
+        controlPeer?.close(); controlPeer = null
+        explorerPeer?.close(); explorerPeer = null
         meshSession = null
         meshReconnectTarget = null
         setStatus("Disconnected by $meshPeerName")
@@ -591,9 +681,15 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         peerName: String,
         peerEndpoint: Pair<String, Int>
     ) {
+        val sharedRoot = if (ExplorerStorage.permitted(this))
+            SharedFolder.openVisible(Environment.getExternalStorageDirectory())
+        else SharedFolder.open(filesDir, peerUuid)
         val transport = session.detachTransport()
         val previous = meshSession
         val previousPeerUuid = meshPeerUuid
+        if (receivingId != null) stopReceiving("The control connection was replaced.")
+        if (castPeerUuid != null && castPeerUuid != peerUuid)
+            stopCast("Connected to another device.")
 
         // Handlers go into fromTransport itself so they are attached before its read loop
         // starts: a clip the peer sends right after reconnecting can never hit a missing handler.
@@ -607,6 +703,18 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
                 lifecycleScope.launch(Dispatchers.Main) { onMeshSessionStateChanged(current, state) }
             })
         meshSession = current
+        clipboardPeer?.close()
+        controlPeer?.close()
+        clipboardPeer = ClipboardPeer({ packet -> withContext(Dispatchers.IO) { current.send(ClipboardMessage(packet)) } }) {
+            if (!hasWindowFocus()) throw java.io.IOException("Open Mesh on the phone, then request its clipboard again.")
+            val manager = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = manager.primaryClip
+            if (clip == null || clip.itemCount == 0) throw java.io.IOException("Clipboard is empty.")
+            clip.getItemAt(0).text?.toString() ?: throw java.io.IOException("Clipboard is not text.")
+        }
+        controlPeer = ControlPeer { packet -> withContext(Dispatchers.IO) { current.send(ControlMessage(packet)) } }
+        explorerPeer?.close()
+        explorerPeer = ExplorerPeer(ExplorerStore(listOf(sharedRoot))) { packet -> current.send(ExplorerMessage(packet)) }
         meshPeerUuid = peerUuid
         meshPeerName = peerName
         meshPeerEndpoint = peerEndpoint
@@ -651,7 +759,14 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
             MeshSessionState.DISCONNECTED -> "Disconnected from $name"
         })
         rebuildDeviceRows()
-        if (state == MeshSessionState.DISCONNECTED) ensureMeshReconnect(session)
+        // The independent media connection and projection survive a transient control outage.
+        // Explicit Disconnect/Goodbye, revoked consent and activity destruction still stop it.
+        if (state == MeshSessionState.DISCONNECTED) {
+            stopReceiving("The control connection ended. Start casting again.", notifyPeer = false)
+            clipboardPeer?.close(); clipboardPeer = null
+            controlPeer?.close(); controlPeer = null
+            explorerPeer?.close(); explorerPeer = null; ensureMeshReconnect(session)
+        }
     }
 
     /**
@@ -831,7 +946,8 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
 
     /** True while [peerUuid] is the one single peer currently connected — tabs are just views
      * (see the device-tabs design: only Connect on the Devices tab changes this). */
-    internal fun isActivePeer(peerUuid: String): Boolean = meshPeerUuid == peerUuid && meshSession != null
+    internal fun isActivePeer(peerUuid: String): Boolean =
+        meshPeerUuid == peerUuid && meshSession?.state == MeshSessionState.CONNECTED
 
     internal suspend fun loadChatHistory(peerUuid: String): List<ChatMessage> = try {
         chatMessageDao().getAllForPeer(peerUuid)
@@ -909,18 +1025,439 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         }
     }
 
+    internal suspend fun takeClipboard(uuid: String) {
+        val session = meshSession
+        val peer = clipboardPeer
+        if (session?.state != MeshSessionState.CONNECTED || uuid != meshPeerUuid || peer == null)
+            throw java.io.IOException("Connect to this device first.")
+        if (devices.firstOrNull { it.uuid == uuid }?.supportsClipboard != true)
+            throw java.io.IOException("Refresh devices and update Mesh on both devices to use clipboard sharing.")
+        val text = peer.request()
+        if (session !== meshSession || !hasWindowFocus())
+            throw java.io.IOException("Device or focus changed. Request the clipboard again.")
+        val manager = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        manager.setPrimaryClip(ClipData.newPlainText("Mesh", text))
+    }
+
+    internal suspend fun remoteCommand(uuid: String, op: Int, text: String = "", arg: String = "",
+        number: Long = 0): ControlPacket {
+        val peer = controlPeer ?: throw java.io.IOException("Connect to this PC first.")
+        if (uuid != meshPeerUuid || meshSession?.state != MeshSessionState.CONNECTED)
+            throw java.io.IOException("Connect to this PC first.")
+        return peer.request(op, text, arg, number)
+    }
+
     internal fun copyTextToClipboard(text: String) {
         getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("mesh", text))
+    }
+
+    // Casting -------------------------------------------------------------------------------
+
+    // One cast at a time, always ours to the connected peer: the phone is the sender, the PC
+    // the receiver. Everything below is torn down together by stopCast().
+    private var castId: String? = null
+    private var castPeerUuid: String? = null
+    private var castConsent: Intent? = null
+    private var castReady: CastReady? = null
+    private var castProjection: MediaProjection? = null
+    private var castChannel: CastSender? = null
+    private var caster: ScreenCaster? = null
+
+    /** The settings both devices last agreed on, or null while no cast runs. The controls on the
+     * device page render from this. */
+    internal var castSettings: CastSettings? = null
+        private set
+    internal var castAudioError = ""
+        private set
+
+    private val castConsentLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val data = result.data
+            if (result.resultCode != RESULT_OK || data == null) {
+                stopCast("The phone did not allow sharing its screen.")
+                return@registerForActivityResult
+            }
+            castConsent = data
+            beginCastIfReady()
+        }
+
+    // The playback-capture API counts as recording, so the sound needs this. A refusal only
+    // costs the audio: the picture keeps going.
+    private val castAudioPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) caster?.setAudioEnabled(true)
+            else {
+                castAudioError = "Permission to capture sound was denied."
+                Toast.makeText(this, "Mesh may not capture this phone's sound", Toast.LENGTH_LONG).show()
+                castSettings?.let { applyCastSettings(it.copy(audio = false), fromPeer = false) }
+            }
+        }
+
+    /** True when the peer announced in its mDNS record that it understands casting. An older
+     * build would close the connection on the cast messages, so it is never offered. */
+    internal fun peerSupportsCast(uuid: String): Boolean =
+        !isTelevision && deviceRows.firstOrNull { it.uuid == uuid }?.supportsCast == true
+
+    internal fun peerSupportsRemoteControl(uuid: String): Boolean =
+        !isTelevision && devices.firstOrNull { it.uuid == uuid }?.let {
+            it.platform == "windows" && it.supportsRemoteControl
+        } == true
+
+    /** True while our cast to [uuid] runs. */
+    internal fun isCasting(uuid: String): Boolean = castPeerUuid == uuid && castId != null
+
+    /**
+     * Starts a cast of this phone's screen to the connected peer: tells it we want to cast,
+     * asks the user for the system's capture consent, and waits for both answers before the
+     * encoder and the media plane come up (see [beginCastIfReady]).
+     */
+    internal fun startCast(peerUuid: String) {
+        if (castId != null || receivingId != null) return
+        val session = meshSession?.takeIf { meshPeerUuid == peerUuid } ?: return
+        if (!peerSupportsCast(peerUuid)) return
+
+        val id = UUID.randomUUID().toString()
+        castId = id
+        castAudioError = ""
+        castPeerUuid = peerUuid
+        castConsent = null
+        castReady = null
+        refreshCastControls()
+
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { runCatching { session.send(CastStart(id)) } }
+        }
+
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        castConsentLauncher.launch(manager.createScreenCaptureIntent())
+    }
+
+    /** Stops our cast, tells the peer why, and releases the encoder, the media plane and the
+     * foreground service. Safe to call when no cast runs. */
+    internal fun stopCast(reason: String = "The phone stopped the cast.", notifyPeer: Boolean = true) {
+        stopReceiving(reason, notifyPeer)
+        val id = castId ?: return
+        DebugLog.write("stopCast: id=$id reason=$reason")
+        val session = meshSession?.takeIf { meshPeerUuid == castPeerUuid }
+
+        castId = null
+        castPeerUuid = null
+        castConsent = null
+        castReady = null
+        castSettings = null
+
+        caster?.stop()
+        caster = null
+        castProjection = null // ScreenCaster.stop() already released it
+        runCatching { castChannel?.close() }
+        castChannel = null
+        CastService.stop(this)
+        refreshCastControls()
+
+        if (notifyPeer && session != null) lifecycleScope.launch {
+            withContext(Dispatchers.IO) { runCatching { session.send(CastStop(id, reason)) } }
+        }
+    }
+
+    /**
+     * A control on this phone moved: apply the whole record here and send it to the peer. The
+     * record is replicated whole on every change from whichever side made it, so there is
+     * nothing to merge.
+     */
+    internal fun updateCastSettings(settings: CastSettings) = applyCastSettings(settings, fromPeer = false)
+
+    private fun applyCastSettings(settings: CastSettings, fromPeer: Boolean) {
+        val id = castId ?: return
+        val previous = castSettings
+        castSettings = settings
+
+        if (previous?.quality != settings.quality) {
+            caster?.applyQuality(settings.quality)
+        }
+        if (previous?.audio != settings.audio) applyCastAudio(settings.audio)
+
+        refreshCastControls()
+
+        if (!fromPeer) {
+            val session = meshSession?.takeIf { meshPeerUuid == castPeerUuid } ?: return
+            val accepted = castSettings ?: return
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { runCatching { session.send(CastSettingsUpdate(id, accepted)) } }
+            }
+        }
+    }
+
+    private fun applyCastAudio(enabled: Boolean) {
+        if (!enabled) {
+            caster?.setAudioEnabled(false)
+            return
+        }
+        castAudioError = ""
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            == PackageManager.PERMISSION_GRANTED
+        ) {
+            caster?.setAudioEnabled(true)
+        } else {
+            castAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    /** Both halves are in: the peer's media listener and the user's consent. Brings up the
+     * foreground service (Android 14 and newer refuse a projection without one), the media
+     * plane and the encoder. */
+    private fun beginCastIfReady() {
+        val id = castId ?: return
+        val ready = castReady?.takeIf { it.castId == id } ?: return
+        val consent = castConsent ?: return
+        val identityPair = identity ?: return
+        val peerUuid = castPeerUuid ?: return
+        if (caster != null) return
+
+        // The projection may only be taken once this service is really in the foreground — see
+        // CastService. Taking it earlier throws, and tearing the service down to recover from
+        // that throw is what killed the app.
+        CastService.start(this, peerDisplayName()) { failure ->
+            if (failure != null) stopCast(failure)
+            else if (castId == id) runCastPipeline(id, ready, consent, identityPair, peerUuid)
+        }
+    }
+
+    private fun runCastPipeline(
+        id: String,
+        ready: CastReady,
+        consent: Intent,
+        identityPair: Pair<X509Certificate, PrivateKey>,
+        peerUuid: String
+    ) {
+        lifecycleScope.launch {
+            val projection = try {
+                getSystemService(MediaProjectionManager::class.java)
+                    .getMediaProjection(RESULT_OK, consent)
+            } catch (e: Exception) {
+                stopCast("The phone could not start sharing its screen: ${e.message}")
+                return@launch
+            }
+            if (projection == null) {
+                stopCast("The phone could not start sharing its screen.")
+                return@launch
+            }
+            castProjection = projection
+
+            val endpoint = resolvePeerEndpoint(peerUuid, meshPeerEndpoint)
+            val fingerprint = try { dao().findByUuid(peerUuid)?.fingerprint }
+            catch (e: CancellationException) { projection.stop(); throw e }
+            catch (_: Exception) { null }
+            if (fingerprint == null) {
+                projection.stop()
+                stopCast("Pair the receiving device again before casting.")
+                return@launch
+            }
+            val channel = try {
+                CastChannel.connect(identityPair, endpoint.first, ready.port, ready.token, fingerprint)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                runCatching { projection.stop() }
+                stopCast("The cast could not reach the other device: ${e.message}")
+                return@launch
+            }
+            if (castId != id) { // stopped while the channel was coming up
+                runCatching { channel.close() }
+                runCatching { projection.stop() }
+                return@launch
+            }
+            val sender = CastSender(channel, reconnect = {
+                val latestEndpoint = withContext(Dispatchers.Main) { resolvePeerEndpoint(peerUuid, meshPeerEndpoint) }
+                CastChannel.connect(identityPair, latestEndpoint.first, ready.port, ready.token, fingerprint)
+            })
+            castChannel = sender
+
+            val metrics = screenMetrics()
+            val settings = castSettings ?: CastSettings(
+                quality = 50, audio = false,
+                placement = CastPlacement(CastPlacementMode.WINDOW, "", 0, 0, 0, 0),
+                monitors = emptyList())
+            castSettings = settings
+
+            val screenCaster = ScreenCaster(projection, sender, lifecycleScope, metrics.densityDpi)
+            screenCaster.onAudioFailed = { reason -> runOnUiThread {
+                if (castId == id) {
+                    castAudioError = reason
+                    castSettings?.let { applyCastSettings(it.copy(audio = false), fromPeer = false) }
+                }
+            } }
+            sender.onReconnected = { lifecycleScope.launch(Dispatchers.Main) { screenCaster.requestKeyframe() } }
+            screenCaster.onEnded = { reason ->
+                runOnUiThread { stopCast(reason) }
+            }
+            caster = screenCaster
+            screenCaster.start(settings.quality, metrics.widthPixels, metrics.heightPixels)
+            if (settings.audio) applyCastAudio(true)
+            refreshCastControls()
+        }
+    }
+
+    /** The whole screen is what a cast carries, so a rotation changes the encoder's dimensions.
+     * The activity keeps running through it (see configChanges in the manifest). */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val quality = castSettings?.quality ?: return
+        val metrics = screenMetrics()
+        caster?.applyScreenSize(quality, metrics.widthPixels, metrics.heightPixels)
+    }
+
+    @Suppress("DEPRECATION") // getRealMetrics is the one call that works from API 26 up
+    private fun screenMetrics(): DisplayMetrics {
+        val metrics = DisplayMetrics()
+        windowManager.defaultDisplay.getRealMetrics(metrics)
+        return metrics
+    }
+
+    private fun refreshCastControls() {
+        deviceFragment()?.refreshCastSection()
+    }
+
+    private var receivingId: String? = null
+    internal var lastCastResult = ""
+        private set
+    internal val isTelevision: Boolean get() = resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
+    private var receivingSession: MeshSession? = null
+    private var receiver: CastReceiver? = null
+    private var receiverDialog: CastReceiverDialog? = null
+    private var receivingSettings: CastSettings? = null
+
+    private fun sendReceiver(message: MeshMessage) {
+        val session = receivingSession ?: return
+        lifecycleScope.launch {
+            try { withContext(Dispatchers.IO) { session.send(message) } }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { if (receivingSession === session) stopReceiving("The control connection ended.", false) }
+        }
+    }
+
+    private suspend fun receiveCast(message: CastStart, peerUuid: String, peerName: String, session: MeshSession) {
+        if (receivingId == message.castId && receivingSession === session) return
+        if (receivingId != null || castId != null || !hasWindowFocus() || message.castId.isBlank()) {
+            withContext(Dispatchers.IO) { runCatching { session.send(CastStop(message.castId, "Open Mesh on the receiver and stop any current cast first.")) } }
+            return
+        }
+        // Reserve before a suspending database read: concurrent offers cannot open two receivers.
+        receivingId = message.castId; receivingSession = session
+        lastCastResult = ""; devicesFragment()?.renderStatus()
+        val fingerprint = try { dao().findByUuid(peerUuid)?.fingerprint } catch (_: Exception) { null }
+        val identityPair = identity
+        if (receivingId != message.castId || receivingSession !== session) return
+        if (fingerprint == null || identityPair == null || session !== meshSession || !hasWindowFocus()) {
+            stopReceiving("Pair this device again and keep Mesh open."); return
+        }
+        // The authenticated, paired control session authorizes receiving without another prompt.
+        val metrics = screenMetrics()
+        receivingSettings = CastSettings(50, false,
+            CastPlacement(CastPlacementMode.FULLSCREEN, "screen", 0, 0, 0, 0),
+            listOf(CastMonitor("screen", "This screen", metrics.widthPixels, metrics.heightPixels, true)))
+        val dialog = CastReceiverDialog(this, peerName,
+            ready = { surface ->
+                if (receivingId == message.castId && session === meshSession && receiver == null) {
+                    try {
+                        val active = CastReceiver(identityPair, fingerprint, surface, lifecycleScope,
+                            state = { text -> runOnUiThread { if (receivingId == message.castId) receiverDialog?.showState(text) } },
+                            size = { w, h -> runOnUiThread { if (receivingId == message.castId) receiverDialog?.videoSize(w, h) } },
+                            audioFailure = { text -> runOnUiThread { if (receivingId == message.castId) { receiverDialog?.setSound(false); receiverDialog?.showAudioError(text) } } },
+                            ended = { text -> runOnUiThread { if (receivingId == message.castId) stopReceiving(text) } })
+                        receiver = active
+                        active.start()
+                        sendReceiver(CastSettingsUpdate(message.castId, receivingSettings!!))
+                        sendReceiver(CastReady(message.castId, active.port, active.token))
+                    } catch (e: Exception) { stopReceiving("Cannot start receiver: ${e.message}") }
+                }
+            },
+            stopped = { if (receivingId == message.castId) stopReceiving("The receiver stopped the cast.") },
+            sound = { enabled ->
+                if (receivingId == message.castId) {
+                    receiver?.audioEnabled = enabled
+                    receivingSettings = receivingSettings?.copy(audio = enabled)
+                    receivingSettings?.let { sendReceiver(CastSettingsUpdate(message.castId, it)) }
+                }
+            })
+        receiverDialog = dialog
+        dialog.show()
+        lifecycleScope.launch {
+            delay(30_000)
+            if (receivingId == message.castId && receiver == null) stopReceiving("The receiving request timed out. Start casting again.")
+        }
+    }
+
+    private fun updateReceiving(settings: CastSettings) {
+        val id = receivingId ?: return
+        val current = receivingSettings ?: return
+        // This receiver owns its display and local audio consent; remote settings cannot unmute it.
+        val corrected = settings.copy(audio = current.audio && settings.audio, placement = current.placement, monitors = current.monitors)
+        receivingSettings = corrected
+        if (!corrected.audio && current.audio) receiverDialog?.setSound(false)
+        receiver?.audioEnabled = corrected.audio
+        if (corrected != settings) sendReceiver(CastSettingsUpdate(id, corrected))
+    }
+
+    private fun stopReceiving(reason: String, notifyPeer: Boolean = true) {
+        val id = receivingId ?: return
+        val session = receivingSession
+        receivingId = null; receivingSession = null; receivingSettings = null
+        receiver?.close(); receiver = null
+        receiverDialog?.dismiss(); receiverDialog = null
+        if (reason.isNotBlank()) { lastCastResult = reason; setStatus(reason) }
+        if (notifyPeer && session != null) lifecycleScope.launch {
+            withContext(Dispatchers.IO) { runCatching { session.send(CastStop(id, reason)) } }
+        }
+    }
+
+    private fun onCastReadyReceived(message: CastReady) {
+        if (message.castId != castId) return
+        castReady = message
+        beginCastIfReady()
+    }
+
+    private fun onCastSettingsReceived(message: CastSettingsUpdate) {
+        if (message.castId != castId) return
+        applyCastSettings(message.settings, fromPeer = true)
+    }
+
+    private fun onCastStopReceived(message: CastStop) {
+        if (message.castId == receivingId) { stopReceiving(message.reason, notifyPeer = false); return }
+        if (message.castId != castId) return
+        val reason = message.reason
+        stopCast(reason, notifyPeer = false)
+        if (reason.isNotEmpty()) setStatus(reason)
     }
 
     private fun onMeshMessageReceived(message: MeshMessage, peerUuid: String, peerName: String, session: MeshSession) {
         // Called on MeshSession's read loop (IO thread); lifecycleScope.launch marshals to Main.
         when (message) {
+            is ClipboardMessage -> lifecycleScope.launch(Dispatchers.Main) {
+                if (session === meshSession) clipboardPeer?.receive(message.packet)
+            }
+            is ControlMessage -> lifecycleScope.launch(Dispatchers.Main) {
+                if (session === meshSession) controlPeer?.receive(message.packet)
+            }
+            is ExplorerMessage -> {
+                lifecycleScope.launch(Dispatchers.Main) {
+                    if (session === meshSession) explorerPeer?.receive(message.packet)
+                }
+            }
             is Goodbye -> lifecycleScope.launch(Dispatchers.Main) { onPeerGoodbye(session) }
             is ChatSend -> lifecycleScope.launch(Dispatchers.Main) { onChatSendReceived(message, peerUuid, peerName) }
             is ChatHistorySync -> lifecycleScope.launch(Dispatchers.Main) { onChatHistorySyncReceived(message, peerUuid) }
             is ChatEdit -> lifecycleScope.launch(Dispatchers.Main) { onChatEditReceived(message, peerUuid) }
             is ChatDelete -> lifecycleScope.launch(Dispatchers.Main) { onChatDeleteReceived(message, peerUuid) }
+            is CastStart -> lifecycleScope.launch(Dispatchers.Main) {
+                if (session === meshSession) receiveCast(message, peerUuid, peerName, session)
+            }
+            is CastReady -> lifecycleScope.launch(Dispatchers.Main) { if (session === meshSession) onCastReadyReceived(message) }
+            is CastSettingsUpdate -> lifecycleScope.launch(Dispatchers.Main) {
+                if (session === meshSession) {
+                    if (message.castId == receivingId) updateReceiving(message.settings) else onCastSettingsReceived(message)
+                }
+            }
+            is CastStop -> lifecycleScope.launch(Dispatchers.Main) { if (session === meshSession) onCastStopReceived(message) }
             else -> {}
         }
     }

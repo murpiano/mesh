@@ -1,0 +1,45 @@
+<Window x:Class="Mesh.App.CastWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Mesh.App"
+        Title="Mesh" Width="960" Height="540" MinWidth="360" MinHeight="240"
+        Background="{StaticResource BgScreen}"
+        WindowStartupLocation="CenterScreen">
+    <Grid x:Name="VideoViewport" ClipToBounds="True">
+        <!-- The picture, letterboxed: the phone's aspect ratio is kept whatever shape the
+             window is. -->
+        <Canvas x:Name="VideoCanvas">
+        <Viewbox x:Name="VideoFit" Stretch="Uniform">
+            <Image Name="Picture" RenderOptions.BitmapScalingMode="HighQuality">
+                <Image.LayoutTransform><RotateTransform x:Name="VideoRotation"/></Image.LayoutTransform>
+            </Image>
+        </Viewbox>
+        </Canvas>
+        <TextBlock Name="StateText" FontSize="16" Foreground="{StaticResource TextPrimary}"
+                   Background="{StaticResource BgPopup}" Padding="12,8"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
+                   TextAlignment="Center" Margin="40"/>
+        <Border Background="{StaticResource BgPopup}" CornerRadius="8" Padding="4" Margin="12"
+                VerticalAlignment="Top" HorizontalAlignment="Right">
+            <StackPanel Orientation="Horizontal">
+                <Button x:Name="RotateButton" Style="{StaticResource TextButton}" Content="Rotate 90°" Click="RotateClicked"
+                        ToolTip="Rotate the picture clockwise (R)" AutomationProperties.Name="Rotate picture 90 degrees"/>
+                <Button x:Name="FitButton" Style="{StaticResource TextButton}" Content="Fill screen" Click="FitClicked"
+                        ToolTip="Fill the screen by cropping the edges, or fit the complete picture"/>
+                <Button x:Name="SettingsButton" Style="{StaticResource TextButton}" Content="Settings"
+                        Click="SettingsClicked" ToolTip="Quality, sound and display"/>
+            </StackPanel>
+        </Border>
+        <Popup x:Name="SettingsPopup" PlacementTarget="{Binding ElementName=SettingsButton}" Placement="Bottom"
+               StaysOpen="False" AllowsTransparency="True">
+            <Border Background="{StaticResource BgPopup}" CornerRadius="8" Padding="18" Width="320" Margin="0,6,0,0">
+                <ScrollViewer MaxHeight="500" VerticalScrollBarVisibility="Auto">
+                    <local:CastControls x:Name="SettingsPanel"/>
+                </ScrollViewer>
+            </Border>
+        </Popup>
+        <TextBlock x:Name="AudioErrorText" Foreground="{StaticResource TextPrimary}"
+                   Background="{StaticResource BgPopup}" Padding="10" Margin="12" Visibility="Collapsed"
+                   VerticalAlignment="Bottom" HorizontalAlignment="Left" TextWrapping="Wrap" MaxWidth="500"/>
+    </Grid>
+</Window>

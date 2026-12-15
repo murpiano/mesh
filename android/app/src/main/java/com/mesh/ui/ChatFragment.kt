@@ -95,14 +95,6 @@ class ChatFragment : Fragment(R.layout.fragment_chat) {
             }
         }
 
-        // Attachments aren't implemented yet (no wire protocol for binary transfer) — this is a
-        // visual stand-in for raw/design/2.jpg's "+" menu, not a working send.
-        view.findViewById<View>(R.id.attachButton).setOnClickListener {
-            DarkPopup.show(it, listOf("Image", "File")) {
-                Toast.makeText(requireContext(), "Not supported yet", Toast.LENGTH_SHORT).show()
-            }
-        }
-
         reloadFromDb()
         refreshConnectionState()
     }

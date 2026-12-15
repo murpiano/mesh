@@ -1,0 +1,10 @@
+<resources>
+    <string name="system_cast">Cast to TV</string>
+    <string name="cast_miracast">Mirror screen · Miracast</string>
+    <string name="cast_google">Photo / video · Google Cast</string>
+    <string name="cast_cancel">Cancel</string>
+    <string name="cast_open_settings">Open wireless display</string>
+    <string name="cast_miracast_help">On the TV, open Screen Mirroring / Miracast. On the next screen, enable Wireless display and select your TV. Confirm the connection on the TV if asked.\n\nXiaomi requires Portable hotspot to be off for Cast. Turning it off disconnects devices using that hotspot. Mesh will not change your network automatically.\n\nYour phone and TV must both support Miracast. The system handles screen/audio sharing and stopping the cast.</string>
+    <string name="system_cast_unavailable">System Cast is unavailable on this phone. Use its quick settings or Google Home for a compatible TV, or open Mesh on both devices.</string>
+    <string name="cast_routes_help">Google Cast: tap a TV to send a photo/video. Only the selected file is shared locally until stopped. Mesh devices: pair, then open Cast.</string>
+</resources>

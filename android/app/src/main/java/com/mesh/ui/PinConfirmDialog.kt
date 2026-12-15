@@ -3,6 +3,8 @@ package com.mesh.ui
 import android.app.AlertDialog
 import android.content.Context
 import android.text.InputType
+import android.text.InputFilter
+import android.view.Gravity
 import android.widget.EditText
 import com.mesh.R
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -64,7 +66,7 @@ object PinConfirmDialog {
         var connecting = false
         val dialog = builder(context)
             .setTitle("Pairing request")
-            .setMessage("$peerName wants to connect. Allow?\n\n$pin")
+            .setMessage("Code: $pin")
             .setPositiveButton("Allow", null)
             .setNegativeButton("Deny", null)
             .setCancelable(false)
@@ -112,10 +114,17 @@ object PinConfirmDialog {
      * for the code shown on the listener's screen. Returns the typed digits, or null if
      * cancelled/declined. */
     suspend fun enterPin(context: Context, peerName: String): String? = suspendCancellableCoroutine { cont ->
-        val input = EditText(context).apply { inputType = InputType.TYPE_CLASS_NUMBER }
+        val input = EditText(context).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(InputFilter.LengthFilter(6))
+            textSize = 30f
+            gravity = Gravity.CENTER
+            minHeight = (64 * resources.displayMetrics.density).toInt()
+            contentDescription = "Pairing code"
+        }
         val dialog = builder(context)
             .setTitle("Enter code")
-            .setMessage("Enter the code shown on $peerName:")
+            .setMessage("Code from $peerName")
             .setView(input)
             .setPositiveButton("Submit") { _, _ -> if (cont.isActive) cont.resume(input.text.toString().trim()) }
             .setNegativeButton("Cancel") { _, _ -> if (cont.isActive) cont.resume(null) }

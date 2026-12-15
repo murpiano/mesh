@@ -27,7 +27,7 @@ public sealed class DarkPopup
 
     // Every label any popup can show. The shared item width is measured from this whole set, not
     // from whichever items one popup has, so a 1-item and a 3-item popup are equally wide.
-    private static readonly string[] AllLabels = Positive.Concat(Negative).Concat(new[] { "Copy", "Edit", "Image", "File" }).ToArray();
+    private static readonly string[] AllLabels = Positive.Concat(Negative).Concat(new[] { "Copy", "Edit", "Mesh" }).ToArray();
 
     private const double ItemFontSize = 15;
 
@@ -62,7 +62,7 @@ public sealed class DarkPopup
     /// coordinates, kept inside the host. Omitted, the card sits in the middle of the window as
     /// every menu does; the selection's Copy popup passes the point under the selected text.</param>
     public void Show(IReadOnlyList<string> items, Action<string> onSelected, Action? onDismiss = null,
-        Point? at = null)
+        Point? at = null, Func<string, bool>? enabled = null, Brush? availableColor = null)
     {
         Dismiss();
         var itemWidth = FixedItemWidth();
@@ -77,30 +77,36 @@ public sealed class DarkPopup
                 });
             }
             var label = items[i];
+            var isEnabled = enabled?.Invoke(label) ?? true;
             var item = new Border
             {
                 Width = itemWidth,
                 Padding = new Thickness(0, 13, 0, 13),
                 Background = Brushes.Transparent,
-                Cursor = Cursors.Hand,
+                Cursor = isEnabled ? Cursors.Hand : Cursors.Arrow,
                 Child = new TextBlock
                 {
-                    Text = label, FontSize = ItemFontSize, Foreground = ColorFor(label),
+                    Text = label, FontSize = ItemFontSize,
+                    Foreground = !isEnabled ? (Brush)Application.Current.FindResource("TextSecondary")
+                        : availableColor ?? ColorFor(label),
                     HorizontalAlignment = HorizontalAlignment.Center
                 }
             };
             // Two steps, as on the phone: a tint under the pointer, a stronger one while held.
             var hover = (Brush)Application.Current.FindResource("BgPopupItemPressed");
             var pressed = (Brush)Application.Current.FindResource("BgPressed");
-            item.MouseEnter += (_, _) => item.Background = hover;
-            item.MouseLeave += (_, _) => item.Background = Brushes.Transparent;
-            item.MouseLeftButtonDown += (_, _) => item.Background = pressed;
-            item.MouseLeftButtonUp += (_, e) =>
+            if (isEnabled)
             {
-                e.Handled = true;
-                Dismiss();
-                onSelected(label);
-            };
+                item.MouseEnter += (_, _) => item.Background = hover;
+                item.MouseLeave += (_, _) => item.Background = Brushes.Transparent;
+                item.MouseLeftButtonDown += (_, _) => item.Background = pressed;
+                item.MouseLeftButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    Dismiss();
+                    onSelected(label);
+                };
+            }
             stack.Children.Add(item);
         }
 

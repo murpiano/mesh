@@ -1,86 +1,132 @@
-![Mesh](docs/screenshot.jpg)
+<h1><img src="docs/logo.png" width="48" valign="middle" alt=""> Mesh</h1>
 
-# Mesh
+<p>
+  <img src="docs/screenshot-desktop.png" width="100%" alt="Illustrative preview of the Windows Shared folders screen">
+</p>
 
-Mesh links a Windows PC and an Android phone on the same local network so they can chat. The desktop app runs on .NET 8 and WPF, the phone app is written in Kotlin.
+---
+
+Mesh connects a Windows PC and an Android phone on the same local network. Pair them to chat, use the phone's shared folder from File Explorer, and show the phone screen on the PC.
 
 [![CI](https://github.com/murpiano/mesh/actions/workflows/ci.yml/badge.svg)](https://github.com/murpiano/mesh/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/murpiano/mesh?color=informational)](https://github.com/murpiano/mesh/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-informational)](LICENSE)
 
-[How it works](#how-it-works) · [Run locally](#run-locally)
+[Download](https://github.com/murpiano/mesh/releases/latest)
+
+[What you can do](#what-you-can-do)&emsp;[Install](#install)&emsp;[Rough edges](#rough-edges)
 
 ## What you can do
 
-Open Mesh on both devices and they find each other on the network. Every device in the list carries a switch: flick it on to connect, off to drop the connection or call off one still being made. The first time, the receiving device shows a 6-digit code and asks to allow the connection, and the other device types that code in. After that, the switch only asks the other side to allow it. Right-click a device on the PC, or hold it on the phone, to unpair it or blacklist it — a blacklisted device leaves the list and every connection it tries is refused, until it is let back in from the gear's Settings screen. Click a device to open its chat: send text, copy any message, edit or delete your own. Edits and deletes show up on both devices. Each device keeps the last 50 messages per peer, and a message can be up to 1,048,576 characters long.
+Open Mesh on both devices, select the other device, and enter the six-digit pairing code. Send text in Chat and request the other device's text clipboard. Put files in the phone's `Mesh` folder with any Android file manager; after pairing, open Shared on the PC and pin that folder as a persistent network drive in File Explorer. Rename or delete files from the phone's Shared tab, or manage them through the mapped drive on Windows. The phone can cast its screen to the PC, and compatible TVs can appear as casting destinations even without Mesh installed.
+
+## Screenshots
+
+The images are illustrative English-language interface previews with sample devices and files.
+
+<p>
+  <img src="docs/screenshot-phone.png" width="392" alt="Illustrative preview of the Android Devices screen">
+</p>
 
 ## How it works
 
-### Discovery
+### Pairing and discovery
 
-Both apps advertise and browse the mDNS service `_meshlink._tcp` with their device id, name and listening port. The desktop uses `Makaretu.Dns.Multicast`, the phone uses Android's `NsdManager`. The listener takes a free port from the system, so nothing has to be configured, but the network has to pass multicast. When mDNS fails on the PC, the Devices page shows a banner with a Refresh button.
+The apps discover each other through mDNS on the local network. Pairing compares a six-digit code derived from both devices' certificates and fresh random values, then remembers the peer certificate. Later connections use that trust record.
 
-### Pairing
+### Shared folder
 
-Every device creates its own self-signed RSA 2048 certificate on first launch and talks to peers over TLS. The pairing code comes from both certificate fingerprints and two random 16-byte nonces that each side commits to before revealing, hashed with SHA-256 and cut to 6 digits (`PinDerivation.cs`, mirrored byte for byte in `PinDerivation.kt`). A man in the middle would have to present a certificate that gives both sides the same code, which the commit step rules out. A paired device is remembered by its certificate fingerprint, so a reinstalled app on the other side asks to re-pair instead of connecting silently.
+The Android app exposes the phone's `Mesh` folder to a paired PC. The Windows app maps it through a local WebDAV bridge and keeps the drive entry in File Explorer. The bridge reads and writes the phone's current files while both apps are connected.
 
-### Connection
+### Screen casting
 
-After pairing, the same TLS socket becomes a long-lived session (`MeshSession`). Each side sends a heartbeat every 10 seconds and treats 25 seconds of silence as a drop, so a link that dies without a word — a VPN tunnel closing, a device leaving the network — stops reading as connected within half a minute. Reconnects are driven by the app (the window on the PC, the activity on the phone) and run with backoff of 1, 2, 4, 8, 16 and then 30 seconds. To keep both devices from dialing each other at once, only the one with the lower device id dials right away; the other waits 120 seconds and then tries every 45. A manual Disconnect sends a goodbye message so the peer stops reconnecting too. On the phone, a foreground service keeps the process alive while a session is open, otherwise Android would cut its network once the app is in the background.
+The Android app captures its screen after the system's confirmation and sends video to the paired Windows app over a separate encrypted connection. TV options use the routes available on the phone and TV; availability depends on the devices and network.
 
-### Chat history
+## Install
 
-The PC stores messages in SQLite, the phone in Room, both capped at 50 per peer. Every time a session opens, each side sends its whole history for that peer and the other merges in what it is missing by message id. That is how a chat comes back after a device was unpaired and paired again: the side that kept its copy replays it.
+[Download](https://github.com/murpiano/mesh/releases/latest)
 
-## Run locally
+### For users
 
-Every [release](https://github.com/murpiano/mesh/releases) carries both apps ready to run: the Android APK and the Windows desktop app as one `.exe` that needs no .NET install.
+Choose the file for your device. Each file installs or runs without internet access; the two devices need the same local network to connect.
 
-To build from source:
+| Device | File |
+|---|---|
+| Windows 10/11, x64 | [Mesh-1.2.0-windows-x64.exe](https://github.com/murpiano/mesh/releases/download/v1.2.0/Mesh-1.2.0-windows-x64.exe) |
+| Android 8.0 or newer | [Mesh-1.2.0-android.apk](https://github.com/murpiano/mesh/releases/download/v1.2.0/Mesh-1.2.0-android.apk) |
+
+Run the portable Windows executable and install the APK on the phone. Windows may show a SmartScreen warning because the executable is unsigned. Install a newer release over the existing Android app; replace the Windows executable with the newer file. A debug build is a separate Mesh Dev app with separate pairings.
+
+To remove Mesh, delete the Windows executable and uninstall the Android app. Windows settings and pairings remain in `%AppData%\Mesh`; the phone's `Mesh` folder remains in shared storage. Remove any pinned network drive from Mesh or File Explorer when no longer needed.
+
+### For developers
+
+Requires the .NET 8 SDK on Windows for the desktop app, and JDK 17 plus the Android SDK for the phone app. The release workflow builds a single Windows executable and a signed Android APK.
 
 ```bash
 git clone https://github.com/murpiano/mesh.git
 cd mesh
 
-# Desktop app (Windows, .NET 8 SDK)
 dotnet test src/windows/Mesh.sln
-dotnet run --project src/windows/Mesh.App
+dotnet publish src/windows/Mesh.App/Mesh.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
 
-# Phone app (JDK 17, Android SDK)
 cd android
 ./gradlew testDebugUnitTest assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The phone needs Android 8.0 (API 26) or newer, and both devices need to be on the same network. The desktop app keeps its identity, paired devices and chat in `%AppData%\Mesh`.
+The desktop executable appears in `publish/`; the debug APK appears in `android/app/build/outputs/apk/debug/`. See [Release assets](.github/workflows/assets.yml) for the signed release builds.
 
-A debug build is a separate app next to the release one: Mesh Dev (`com.mesh.debug`) on the phone, and `%AppData%\Mesh Dev` instead of `%AppData%\Mesh` on the PC. It has its own identity, pairings and chat, and other devices see it with "(dev)" after its name, so the release apps you use every day stay untouched while you work on the code. Debug APKs are signed with the committed `android/app/debug.keystore`, so one built on any machine installs over Mesh Dev.
+## System access
 
-Tests live in `src/windows/Mesh.Tests` (xUnit) and `android/app/src/test`. They write only to temporary folders; the discovery tests advertise a short-lived test service over mDNS. `.github/workflows/ci.yml` runs the Windows tests and builds the desktop app on Windows, and runs the Android unit tests and builds the APK on Linux, for every push to `master` and every pull request.
+| What it touches | Why |
+|---|---|
+| Local network | Discover, pair, chat, transfer files, and cast between devices. |
+| Clipboard | Read text only when you press Get clipboard in Chat. |
+| `%AppData%\Mesh` | Store the Windows identity, pairings, chat, and mapped-drive settings. |
+| Windows network drives and `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | Keep a pinned phone folder available in File Explorer and start Mesh when you sign in while a drive is pinned. |
+| Windows WebClient service | Map the phone folder as a drive; the first pin may request administrator approval to start and configure the service. |
+| Phone `Mesh` folder | Share the files you place there with paired devices. |
+
+## Requirements
+
+Windows 10/11 x64 and Android 8.0 or newer. Both devices must be on the same reachable local network; discovery also needs multicast traffic. Pinning a network drive needs the Windows WebClient service.
+
+## Settings
+
+| What | Where |
+|---|---|
+| Windows identity, pairings, chat, drive mappings | `%AppData%\Mesh` |
+| Phone shared files | `Mesh` in Android shared storage |
+
+## Testing
+
+```bash
+dotnet test src/windows/Mesh.sln
+cd android && ./gradlew testDebugUnitTest assembleDebug lintDebug
+```
+
+CI runs Windows tests and builds on Windows, and Android tests and builds on Linux.
 
 ## Where things live
 
 ```text
-android/                Android app (Gradle)
-└── app/src/main/java/com/mesh/
-    ├── core/           discovery, pairing, session, storage
-    └── ui/             screens, popup, dialogs
-src/windows/
-├── Mesh.Core/          discovery, pairing, session, storage
-├── Mesh.App/           WPF window, popup, dialogs
-└── Mesh.Tests/         xUnit tests for Mesh.Core
-docs/                   screenshot for this README
+android/               Android app and tests
+src/windows/Mesh.Core/ Windows protocol and storage
+src/windows/Mesh.App/  Windows interface and network-drive bridge
+src/windows/Mesh.Tests/ Windows tests
+docs/                  README images
+resources/logo/        Source icon assets
 ```
 
-The protocol code exists twice, once per platform, and the two copies are kept in step by hand: the wire format, the PIN formula and the message tags have to match exactly.
+The protocol has matching Android and Windows implementations.
 
 ## Rough edges
 
-- Only one device is connected at a time. Connecting to another one drops the current session.
-- Edits and deletes are sent only while the peer is connected. Made offline, they stay local.
-- Unpairing is local. The other device still lists the pair until it next tries to connect.
-- The "+" menu in the chat (Image, File) and the explorer tab do nothing yet: there is no file transfer.
-- No iOS or macOS version.
+- One paired device can be connected at a time.
+- The network drive is usable while the phone and PC are connected; outside the reachable network, File Explorer reports a connection error.
+- TV casting depends on routes supported by the phone, TV, and current network. Mesh on Windows receives casts from the phone; it does not cast the PC screen to a TV.
+- No iOS or macOS app.
 
 ---
 
-<sub>[Bogdan Trotsenko](https://github.com/murpiano) · [murpiano](https://github.com/murpiano) · [Telegram](https://t.me/murpiano) · [MIT](LICENSE)</sub>
+<a href="https://github.com/murpiano"><img src="resources/murpiano-signature.gif" alt="Authored by murpiano" width="220"></a>

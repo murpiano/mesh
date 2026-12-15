@@ -1,8 +1,180 @@
 package com.mesh.ui
 
+import android.Manifest
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.ActivityNotFoundException
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.*
+import android.webkit.MimeTypeMap
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
+import androidx.core.content.FileProvider
+import androidx.lifecycle.lifecycleScope
 import com.mesh.R
+import com.mesh.core.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
-/** Placeholder for the "explorer" section (file browsing between devices) — not implemented yet,
- * just the tab and an empty state per raw/design/2.jpg. */
-class ExplorerFragment : Fragment(R.layout.fragment_explorer)
+/** The same public Mesh folder visible in the phone's normal file manager. */
+class ExplorerFragment : Fragment(R.layout.fragment_explorer) {
+    companion object {
+        fun newInstance(uuid: String) = ExplorerFragment().apply {
+            arguments = Bundle().apply { putString("peerUuid", uuid) }
+        }
+    }
+    private var root: File? = null
+    private var folder = ""
+    private var store: ExplorerStore? = null
+    private var endpoint: ExplorerEndpoint? = null
+    private var entries = emptyList<ExplorerEntry>()
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
+
+    override fun onViewCreated(view: View, state: Bundle?) {
+        super.onViewCreated(view, state)
+        folder = state?.getString("folder").orEmpty()
+        view.findViewById<Button>(R.id.explorerPermission).setOnClickListener {
+            if (Build.VERSION.SDK_INT >= 30)
+                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:${requireContext().packageName}")))
+            else permissions.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
+        }
+        val list = view.findViewById<ListView>(R.id.explorerList)
+        list.setOnItemClickListener { _, _, position, _ ->
+            if (hasParent() && position == 0) {
+                folder = File(folder).parent ?: root?.path.orEmpty(); refresh()
+            } else {
+                val entry = entries[position - if (hasParent()) 1 else 0]
+                if (entry.directory) { folder = entry.path; refresh() } else openFile(entry)
+            }
+        }
+        list.setOnItemLongClickListener { _, _, position, _ ->
+            if (hasParent() && position == 0) return@setOnItemLongClickListener true
+            val entry = entries[position - if (hasParent()) 1 else 0]
+            AlertDialog.Builder(requireContext(), R.style.DarkAlertDialog)
+                .setTitle(entry.name).setItems(arrayOf("Rename", "Delete")) { _, choice ->
+                    if (choice == 0) rename(entry) else delete(entry)
+                }.show()
+            true
+        }
+    }
+    override fun onResume() { super.onResume(); refresh() }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("folder", folder); super.onSaveInstanceState(outState)
+    }
+    override fun onDestroyView() {
+        store?.close(); store = null; endpoint = null
+        super.onDestroyView()
+    }
+    private fun hasParent() = root?.let { folder != it.path && folder.startsWith(it.path + File.separator) } == true
+    private fun openFile(entry: ExplorerEntry) {
+        try {
+            val uri = FileProvider.getUriForFile(requireContext(), "${requireContext().packageName}.files", File(entry.path))
+            val extension = entry.name.substringAfterLast('.', "").lowercase()
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "*/*"
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(requireContext(), "Нет приложения для открытия файла", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(requireContext(), e.message ?: "Не удалось открыть файл", Toast.LENGTH_SHORT).show()
+        }
+    }
+    private fun refresh() {
+        val view = view ?: return
+        val allowed = ExplorerStorage.permitted(requireContext())
+        view.findViewById<Button>(R.id.explorerPermission).visibility = if (allowed) View.GONE else View.VISIBLE
+        if (!allowed) { entries = emptyList(); showEntries("Allow file access to open Shared."); return }
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val shared = withContext(Dispatchers.IO) { SharedFolder.openVisible(Environment.getExternalStorageDirectory()) }
+                root = shared
+                if (folder != shared.path && !folder.startsWith(shared.path + File.separator)) folder = shared.path
+                if (endpoint == null) {
+                    val app = requireContext().applicationContext
+                    val local = ExplorerStore(listOf(shared)) { ExplorerStorage.permitted(app) }
+                    store = local; endpoint = ExplorerEndpoint { local.execute(it) }
+                }
+                val result = ExplorerFiles.list(endpoint!!, folder)
+                folder = result.path; entries = result.entries
+                showEntries(if (entries.isEmpty()) "Folder is empty." else "")
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { entries = emptyList(); showEntries(e.message ?: "Cannot open Shared.") }
+        }
+    }
+    private fun showEntries(message: String) {
+        val view = view ?: return
+        view.findViewById<TextView>(R.id.explorerEmpty).apply {
+            text = message; visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
+        }
+        view.findViewById<ListView>(R.id.explorerList).adapter = object : BaseAdapter() {
+            override fun getCount() = entries.size + if (hasParent()) 1 else 0
+            override fun getItem(position: Int): Any = if (hasParent() && position == 0) ".." else entries[position - if (hasParent()) 1 else 0]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
+                val item = getItem(position)
+                val row = recycled as? LinearLayout ?: LinearLayout(requireContext()).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    val pad = (16 * resources.displayMetrics.density).toInt()
+                    setPadding(pad, pad, pad, pad)
+                    addView(TextView(context).apply { textSize = 23f; setTextColor(context.getColor(R.color.text_secondary)) },
+                        LinearLayout.LayoutParams((42 * resources.displayMetrics.density).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT))
+                    addView(TextView(context).apply { textSize = 16f; setTextColor(context.getColor(R.color.text_primary)); maxLines = 1 })
+                }
+                (row.getChildAt(0) as TextView).text = if (item == "..") "←" else if ((item as ExplorerEntry).directory) "▣" else "▤"
+                (row.getChildAt(1) as TextView).text = if (item == "..") "Back" else (item as ExplorerEntry).name
+                return row
+            }
+        }
+    }
+    private fun rename(entry: ExplorerEntry) {
+        val input = EditText(requireContext()).apply { setText(entry.name); selectAll(); isSingleLine = true; textSize = 20f }
+        val dialog = AlertDialog.Builder(requireContext(), R.style.DarkAlertDialog)
+            .setTitle("Rename").setView(input).setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null).create()
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = input.text.toString().trim()
+            if (name.isBlank() || name == "." || name == ".." || name.any { it in "/\\\u0000" }) {
+                input.error = "Enter a valid name."; return@setOnClickListener
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    endpoint!!.request(ExplorerPacket(op = ExplorerOp.RENAME, path = entry.path, target = name, version = entry.version))
+                    dialog.dismiss(); refresh()
+                } catch (e: Exception) {
+                    input.error = e.message ?: "Rename failed."
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                }
+            }
+        }
+    }
+    private fun delete(entry: ExplorerEntry) {
+        AlertDialog.Builder(requireContext(), R.style.DarkAlertDialog)
+            .setTitle("Delete ${entry.name}?")
+            .setMessage(if (entry.directory) "The folder and its contents will be deleted." else null)
+            .setPositiveButton("Delete") { _, _ ->
+                viewLifecycleOwner.lifecycleScope.launch {
+                    try {
+                        endpoint!!.request(ExplorerPacket(op = ExplorerOp.DELETE, path = entry.path,
+                            size = if (entry.directory) 1 else 0, version = entry.version))
+                        refresh()
+                    } catch (e: Exception) {
+                        Toast.makeText(requireContext(), e.message ?: "Delete failed.", Toast.LENGTH_LONG).show()
+                        refresh()
+                    }
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+}
