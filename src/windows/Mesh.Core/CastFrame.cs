@@ -29,7 +29,8 @@ public enum CastFrameType : byte
     /// <summary>Columns and rows, two big-endian u16, from the device that shows the terminal.</summary>
     TerminalResize = 11,
     /// <summary>The program in the terminal ended; the payload is its exit code, big-endian i32.</summary>
-    TerminalExit = 12
+    TerminalExit = 12,
+    VideoJpeg = 13
 }
 
 /// <summary>

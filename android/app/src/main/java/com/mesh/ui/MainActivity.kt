@@ -9,10 +9,15 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Environment
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.util.DisplayMetrics
+import android.view.View
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,13 +31,17 @@ import com.mesh.core.*
 import com.mesh.cast.GoogleCastUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
+import java.io.File
 import java.util.UUID
+import java.lang.ref.WeakReference
+import java.net.InetAddress
 
 /**
  * Tab host (Devices / Chat) and owner of everything cross-cutting: identity, discovery,
@@ -44,6 +53,8 @@ import java.util.UUID
  * on its IO threads and are marshalled onto Main via lifecycleScope.launch(Dispatchers.Main).
  */
 class MainActivity : AppCompatActivity(), PairingPrompt {
+    private var lastUiMode = 0
+    private var lastLocale = ""
     internal var googleCast: GoogleCastUi? = null
         private set
     internal val displayDeviceRows: List<DeviceRow> get() {
@@ -55,15 +66,21 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
                     it.name.equals(row.name, ignoreCase = true)) }
             if (route != null) { matched += route.id; row.copy(googleCastRouteId = route.id) } else row
         }
-        return meshRows + routes.filterNot { it.id in matched }.map {
+        val castRows = routes.filterNot { it.id in matched }.map {
             DeviceRow("google-cast:${it.id}", it.name, true, false, it.connected,
                 it.connecting, it.ipAddress, 0, googleCastRouteId = it.id, isTelevision = true)
+        }
+        val knownIps = (meshRows + castRows).map { it.ipAddress }.filter { it.isNotBlank() }.toSet()
+        return meshRows + castRows + lanHosts.filterNot { it in knownIps }.map {
+            DeviceRow("lan:$it", it, true, false, false, false, it, 0)
         }
     }
     companion object {
         /** Chat texts longer than this are neither stored nor sent. Shared with the desktop app
          * through MeshMessage, so both ends draw the line in the same place. */
         private const val MAX_CHAT_TEXT_LENGTH = MeshMessage.MAX_TEXT_CHARS
+        private var activeInstance: WeakReference<MainActivity>? = null
+        fun networkEndpoint(uuid: String): ExplorerEndpoint? = activeInstance?.get()?.remoteExplorer(uuid)
     }
 
     private enum class ReconnectAttemptResult { RECONNECTED, FAILED, TRUST_LOST }
@@ -73,6 +90,8 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     // mDNS-visible devices right now, keyed implicitly by uuid; merged with the paired-device
     // store in rebuildDeviceRows() to produce deviceRows. Not rendered directly any more.
     private val devices = mutableListOf<DiscoveredDevice>()
+    private var lanHosts: List<String> = emptyList()
+    private var lanScan: kotlinx.coroutines.Job? = null
     internal var deviceRows: List<DeviceRow> = emptyList()
         private set
     internal var statusMessage: String = ""
@@ -104,7 +123,29 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     private var identity: Pair<X509Certificate, PrivateKey>? = null
     private var selfUuid: String? = null
     // A debug build is the separate "Mesh Dev" app; the suffix tells it apart on the other side.
-    private val selfName: String = if (BuildConfig.DEBUG) "${Build.MODEL} (dev)" else Build.MODEL
+    internal val deviceName: String get() = getSharedPreferences("mesh_settings", MODE_PRIVATE)
+        .getString("device_name", null)?.takeIf { it.isNotBlank() }
+        ?: if (BuildConfig.DEBUG) "${Build.MODEL} (dev)" else Build.MODEL
+    private val selfName: String get() = deviceName
+    internal fun setDeviceName(name: String) {
+        val clean = name.trim()
+        require(clean.isNotEmpty() && clean.length <= 64 && clean.none { it.isISOControl() }) {
+            "Enter a device name up to 64 characters."
+        }
+        if (ExplorerStorage.permitted(this))
+            SharedFolder.openVisible(Environment.getExternalStorageDirectory(), clean, deviceName)
+        getSharedPreferences("mesh_settings", MODE_PRIVATE).edit().putString("device_name", clean).apply()
+        deviceFragment()?.refreshLocalFolderName()
+        meshPeerUuid?.let { peer ->
+            if (meshSession?.state == MeshSessionState.CONNECTED)
+                setSharing(peer, sharingEnabled(peer))
+        }
+        contentResolver.notifyChange(DocumentsContract.buildRootsUri("$packageName.network"), null)
+        val id = selfUuid ?: return
+        val port = listener?.port ?: return
+        val platform = if (isTelevision) "android-tv" else "android"
+        discovery.updateAdvertisement(id, clean, platform, port) { runOnUiThread { setStatus(it) } }
+    }
     private var listener: PairingListener? = null
 
     // Notifications aren't required for the foreground service to work, only to show it — the
@@ -123,13 +164,76 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     // re-establish it.
     private var meshSession: MeshSession? = null
     private var explorerPeer: ExplorerPeer? = null
+    private var mirrorJob: Job? = null
+    @Volatile private var mirrorGeneration = 0
+    private fun startFolderMirror() {
+        val old = mirrorJob
+        old?.cancel()
+        val generation = ++mirrorGeneration
+        val uuid = meshPeerUuid ?: return
+        val name = meshPeerName ?: return
+        if (SharedFolder.folderName(name) == SharedFolder.folderName(deviceName)) {
+            android.util.Log.w("MeshMirror", "Peer and local folder names match; refusing to mirror.")
+            return
+        }
+        if (meshSession?.state != MeshSessionState.CONNECTED ||
+            !remoteSharingEnabled(uuid) || !ExplorerStorage.permitted(this)) return
+        val remote = remoteExplorer(uuid) ?: return
+        mirrorJob = lifecycleScope.launch(Dispatchers.IO) {
+            old?.join()
+            if (generation != mirrorGeneration) return@launch
+            try {
+                FolderMirror(uuid, name, File(filesDir, "mirror-state"), remote).use { mirror ->
+                    while (meshPeerUuid == uuid && meshSession?.state == MeshSessionState.CONNECTED &&
+                        remoteSharingEnabled(uuid)) {
+                        try { mirror.sync() }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { android.util.Log.w("MeshMirror", "Sync failed: ${e.message}") }
+                        delay(1_000)
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { android.util.Log.w("MeshMirror", "Could not start: ${e.message}") }
+        }
+    }
+    private fun stopFolderMirror() {
+        ++mirrorGeneration
+        mirrorJob?.cancel()
+        mirrorJob = null
+    }
+    internal fun sharingEnabled(uuid: String): Boolean = getSharedPreferences("mesh_sharing", MODE_PRIVATE)
+        .getBoolean("own_$uuid", false)
+    internal fun remoteSharingEnabled(uuid: String): Boolean = getSharedPreferences("mesh_sharing", MODE_PRIVATE)
+        .getBoolean("remote_$uuid", false)
+    private val shareStatePeers = mutableSetOf<String>()
+    private fun forgetSharing(uuid: String) {
+        getSharedPreferences("mesh_sharing", MODE_PRIVATE).edit().remove("own_$uuid")
+            .remove("remote_$uuid").remove("name_$uuid").apply()
+        contentResolver.notifyChange(DocumentsContract.buildRootsUri("$packageName.network"), null)
+    }
+    internal fun setSharing(uuid: String, enabled: Boolean) {
+        if (enabled && !ExplorerStorage.permitted(this))
+            throw IllegalStateException("Allow file access before sharing my-mesh.")
+        getSharedPreferences("mesh_sharing", MODE_PRIVATE).edit().putBoolean("own_$uuid", enabled).apply()
+        if (meshPeerUuid == uuid && meshSession?.state == MeshSessionState.CONNECTED) {
+            val root = SharedFolder.openVisible(Environment.getExternalStorageDirectory(), deviceName)
+            explorerPeer?.close()
+            val current = meshSession!!
+            explorerPeer = ExplorerPeer(ExplorerStore(if (enabled) listOf(root) else emptyList())) {
+                packet -> current.send(ExplorerMessage(packet))
+            }
+            if (uuid in shareStatePeers || devices.any { it.uuid == uuid && it.supportsShareState }) lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { current.send(ShareState(enabled)) }
+            }
+        }
+    }
     private var clipboardPeer: ClipboardPeer? = null
     private var controlPeer: ControlPeer? = null
     private val localExplorerStore by lazy { ExplorerStorage.store(this) }
     internal val localExplorer: ExplorerEndpoint by lazy { ExplorerEndpoint { localExplorerStore.execute(it) } }
     internal fun remoteExplorer(uuid: String): ExplorerEndpoint? =
         if (meshPeerUuid == uuid && meshSession?.state == MeshSessionState.CONNECTED)
-            explorerPeer?.local
+            explorerPeer?.remote
         else null
     internal fun sharedFolderHost(uuid: String): String = "this phone"
     internal fun supportsExplorer(uuid: String): Boolean {
@@ -166,6 +270,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
      * a device page is only reachable for an already-paired device). */
     internal enum class ConnectionStatus(val colorRes: Int, val label: String) {
         CONNECTED(R.color.conn_connected, "connected"),
+        AVAILABLE(R.color.conn_connected, "available"),
         DISCONNECTED(R.color.conn_disconnected, "disconnect"),
         UNPAIRED(R.color.conn_unpaired, "unpaired"),
         OFFLINE(R.color.conn_offline, "offline")
@@ -183,23 +288,35 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
 
     /** Opens a paired device's page (raw/design/2.jpg) — plain navigation, replacing whatever is
      * currently shown. Only one device page is ever open; see [openDevicesPage] to go back. */
-    internal fun openDevicePage(uuid: String, name: String) = showFragment(DeviceFragment.newInstance(uuid, name))
+    internal fun openDevicePage(uuid: String, name: String, googleRoute: String? = null,
+        systemRoute: String? = null) = showFragment(DeviceFragment.newInstance(uuid, name, googleRoute, systemRoute))
 
     internal fun openDevicesPage() = showFragment(DevicesFragment())
 
-    /** The gear: the Settings screen, which so far holds the blacklist. */
-    internal fun openSettingsPage() = showFragment(SettingsFragment())
+    /** Settings stays over the current device or list, as in the shared design. */
+    internal fun openSettingsPage() {
+        if (settingsFragment() == null) SettingsFragment().show(supportFragmentManager, "settings")
+    }
 
     // Chat -------------------------------------------------------------------------------------
 
     internal val selfDeviceUuid: String? get() = selfUuid
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val uiSettings = getSharedPreferences("mesh_settings", MODE_PRIVATE)
+        androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
+            if (uiSettings.getString("theme", "dark") == "light") androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
+            else androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES)
+        androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(
+            androidx.core.os.LocaleListCompat.forLanguageTags(uiSettings.getString("language", "en") ?: "en"))
         super.onCreate(savedInstanceState)
+        lastUiMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        lastLocale = resources.configuration.locales[0].toLanguageTag()
+        activeInstance = WeakReference(this)
         setContentView(R.layout.activity_main)
         DebugLog.init(this)
         if (ExplorerStorage.permitted(this)) {
-            runCatching { SharedFolder.openVisible(Environment.getExternalStorageDirectory()) }
+            runCatching { SharedFolder.openVisible(Environment.getExternalStorageDirectory(), deviceName) }
                 .onFailure { setStatus(it.message ?: "Cannot create the Mesh folder.") }
         }
 
@@ -219,6 +336,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         }
 
         openDevicesPage()
+        if (savedInstanceState?.getBoolean("settings_open") == true) openSettingsPage()
         onBackPressedDispatcher.addCallback(this) {
             // A device page's own "back" target is the device list, not closing the app.
             if (deviceFragment() != null || settingsFragment() != null) openDevicesPage() else {
@@ -265,7 +383,14 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("settings_open", settingsFragment() != null)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onDestroy() {
+        stopFolderMirror()
+        if (activeInstance?.get() === this) activeInstance = null
         googleCast?.close(); googleCast = null
         stopReceiving("Mesh was closed.")
         clipboardPeer?.close()
@@ -294,6 +419,13 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         googleCast?.controller?.setVisible(true)
     }
 
+    override fun onResume() {
+        super.onResume()
+        val peer = meshPeerUuid
+        if (mirrorJob?.isActive != true && peer != null && remoteSharingEnabled(peer))
+            startFolderMirror()
+    }
+
     private fun showFragment(fragment: Fragment) {
         supportFragmentManager.beginTransaction()
             .replace(R.id.fragmentContainer, fragment)
@@ -307,7 +439,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         supportFragmentManager.findFragmentById(R.id.fragmentContainer) as? DeviceFragment
 
     private fun settingsFragment() =
-        supportFragmentManager.findFragmentById(R.id.fragmentContainer) as? SettingsFragment
+        supportFragmentManager.findFragmentByTag("settings") as? SettingsFragment
 
     /** Reloads the currently-visible chat section if its device page is showing [peerUuid]. A
      * no-op otherwise — that page's chat section reloads fresh the next time it's shown. */
@@ -342,6 +474,14 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
             onFound = { device -> runOnUiThread { onDeviceFound(device) } },
             onLost = { lostUuid -> runOnUiThread { onDeviceLost(lostUuid) } },
             onError = onError)
+        lanScan?.cancel()
+        lanScan = lifecycleScope.launch {
+            try {
+                lanHosts = withContext(Dispatchers.IO) { LanScanner.scan() }
+                devicesFragment()?.renderDeviceList()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { setStatus("LAN scan failed: ${e.message}") }
+        }
     }
 
     private fun setMdnsErrorVisible(visible: Boolean) {
@@ -351,6 +491,11 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
 
     private fun onDeviceFound(device: DiscoveredDevice) {
         if (device.uuid == selfUuid) return // our own announcement
+        if (remoteSharingEnabled(device.uuid)) {
+            getSharedPreferences("mesh_sharing", MODE_PRIVATE).edit()
+                .putString("name_${device.uuid}", device.name).apply()
+            contentResolver.notifyChange(DocumentsContract.buildRootsUri("$packageName.network"), null)
+        }
         val index = devices.indexOfFirst { it.uuid == device.uuid }
         if (index >= 0) devices[index] = device else devices.add(device)
         rebuildDeviceRows()
@@ -387,7 +532,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
                 val record = pairedByUuid[uuid]
                 DeviceRow(
                     uuid = uuid,
-                    name = record?.name ?: discovered?.name ?: uuid,
+                    name = discovered?.name ?: record?.name ?: uuid,
                     isOnline = discovered != null,
                     isPaired = record != null,
                     isConnectedNow = record != null && meshPeerUuid == uuid && meshSession?.state == MeshSessionState.CONNECTED,
@@ -465,6 +610,30 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     /** Connect button on an already-paired row: certificate-authenticated, no extra prompt. */
     internal fun connectDevice(uuid: String) = connectOrPair(uuid, isFirstTimePair = false)
 
+    /** Keep same-LAN Mesh traffic on its physical link when a VPN owns the default route. */
+    private fun localNetworkFor(ip: String): Network? {
+        val target = runCatching { InetAddress.getByName(ip) }.getOrNull() ?: return null
+        val manager = getSystemService(ConnectivityManager::class.java)
+        return manager.allNetworks.firstOrNull { network ->
+            manager.getNetworkCapabilities(network)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true &&
+                manager.getLinkProperties(network)?.routes?.any { route ->
+                    !route.isDefaultRoute && route.matches(target)
+                } == true
+        }
+    }
+
+    private fun connectionError(error: Exception): String {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val vpnActive = manager.getNetworkCapabilities(manager.activeNetwork)
+            ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        val permissionDenied = generateSequence<Throwable>(error) { it.cause }.any { cause ->
+            cause.message?.let { "EPERM" in it || "Operation not permitted" in it } == true
+        }
+        return if (vpnActive && permissionDenied) getString(R.string.vpn_blocks_local_network)
+            else "Connection failed: ${error.message ?: error.javaClass.simpleName}"
+    }
+
     /**
      * Shared by [pairDevice] and [connectDevice]: both are the dialer side of a manual,
      * human-initiated Connect. The manual intent byte remains for older peers;
@@ -492,11 +661,12 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
             }
             try {
                 val session = try {
-                    PairingSession.connect(id, row.ipAddress, row.port)
+                    PairingSession.connect(id, row.ipAddress, row.port,
+                        network = localNetworkFor(row.ipAddress))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    setStatus("Connection failed: ${e.message ?: e.javaClass.simpleName}")
+                    setStatus(connectionError(e))
                     return@launch
                 }
                 pendingDialerSession = session
@@ -541,6 +711,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
             try {
                 dao().deleteByUuid(uuid)
                 chatMessageDao().deleteForPeer(uuid)
+                forgetSharing(uuid)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -583,6 +754,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
                 dao().deleteByUuid(uuid)
                 chatMessageDao().deleteForPeer(uuid)
                 blockedDao().upsert(BlockedDevice(uuid, row.name, System.currentTimeMillis()))
+                forgetSharing(uuid)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -630,6 +802,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
      */
     internal fun disconnectMeshSession() {
         val session = meshSession ?: return
+        stopFolderMirror()
         stopCast("The connection to the device ended.")
         userDisconnected = true
         clipboardPeer?.close(); clipboardPeer = null
@@ -656,6 +829,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
      * until the user reconnects, same as our own disconnectMeshSession(). */
     private fun onPeerGoodbye(session: MeshSession) {
         if (session !== meshSession) return // a replaced/closed session
+        stopFolderMirror()
         stopCast("The connection to the device ended.", notifyPeer = false)
         userDisconnected = true
         clipboardPeer?.close(); clipboardPeer = null
@@ -682,7 +856,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         peerEndpoint: Pair<String, Int>
     ) {
         val sharedRoot = if (ExplorerStorage.permitted(this))
-            SharedFolder.openVisible(Environment.getExternalStorageDirectory())
+            SharedFolder.openVisible(Environment.getExternalStorageDirectory(), deviceName)
         else SharedFolder.open(filesDir, peerUuid)
         val transport = session.detachTransport()
         val previous = meshSession
@@ -696,8 +870,16 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         // The state handler only reads `current` once on Main, which is after this (Main) method
         // has assigned it below, before its first suspension point.
         lateinit var current: MeshSession
+        val earlyGate = Any()
+        val earlyMessages = ArrayDeque<MeshMessage>()
+        var ready = false
         current = MeshSession.fromTransport(transport, peerUuid, peerEndpoint.first, peerEndpoint.second,
-            onMessageReceived = { message -> onMeshMessageReceived(message, peerUuid, peerName, current) },
+            onMessageReceived = { message ->
+                synchronized(earlyGate) {
+                    if (!ready) earlyMessages.addLast(message)
+                    else onMeshMessageReceived(message, peerUuid, peerName, current)
+                }
+            },
             onStateChanged = { state ->
                 // lifecycleScope: dropped once the Activity is destroyed.
                 lifecycleScope.launch(Dispatchers.Main) { onMeshSessionStateChanged(current, state) }
@@ -714,23 +896,33 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         }
         controlPeer = ControlPeer { packet -> withContext(Dispatchers.IO) { current.send(ControlMessage(packet)) } }
         explorerPeer?.close()
-        explorerPeer = ExplorerPeer(ExplorerStore(listOf(sharedRoot))) { packet -> current.send(ExplorerMessage(packet)) }
+        explorerPeer = ExplorerPeer(ExplorerStore(if (sharingEnabled(peerUuid)) listOf(sharedRoot) else emptyList())) {
+            packet -> current.send(ExplorerMessage(packet))
+        }
         meshPeerUuid = peerUuid
         meshPeerName = peerName
         meshPeerEndpoint = peerEndpoint
         meshTrustLostSession = null // only ever refers to a session this one has just replaced
         userDisconnected = false // a live session now exists; a later drop should reconnect again
         meshSessionAttachedAt = System.currentTimeMillis()
+        synchronized(earlyGate) {
+            while (earlyMessages.isNotEmpty())
+                onMeshMessageReceived(earlyMessages.removeFirst(), peerUuid, peerName, current)
+            ready = true
+        }
         setStatus("Connected to $peerName")
         rebuildDeviceRows()
         // Keeps this process at foreground importance so backgrounding the app (MIUI and
         // other aggressive battery managers especially) doesn't freeze it or cut its network
         // access mid-session.
         MeshConnectionService.start(this, peerName)
+        startFolderMirror()
 
         val syncEntries = loadChatHistory(peerUuid).map { ChatSyncEntry(it.msgId, it.senderUuid, it.timestamp, it.text) }
         withContext(Dispatchers.IO) {
             try { current.send(ChatHistorySync(syncEntries)) } catch (e: Exception) { /* best effort */ }
+            if (peerUuid in shareStatePeers || devices.any { it.uuid == peerUuid && it.supportsShareState })
+                try { current.send(ShareState(sharingEnabled(peerUuid))) } catch (e: Exception) { /* best effort */ }
         }
 
         if (previous == null) return
@@ -762,6 +954,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         // The independent media connection and projection survive a transient control outage.
         // Explicit Disconnect/Goodbye, revoked consent and activity destruction still stop it.
         if (state == MeshSessionState.DISCONNECTED) {
+            stopFolderMirror()
             stopReceiving("The control connection ended. Start casting again.", notifyPeer = false)
             clipboardPeer?.close(); clipboardPeer = null
             controlPeer?.close(); controlPeer = null
@@ -889,7 +1082,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         val id = identity ?: return ReconnectAttemptResult.FAILED
         val uuid = selfUuid ?: return ReconnectAttemptResult.FAILED
         val session = try {
-            PairingSession.connect(id, ip, port)
+            PairingSession.connect(id, ip, port, network = localNetworkFor(ip))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1301,6 +1494,38 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
      * The activity keeps running through it (see configChanges in the manifest). */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        val mode = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val locale = newConfig.locales[0].toLanguageTag()
+        val uiChanged = mode != lastUiMode || locale != lastLocale
+        lastUiMode = mode
+        lastLocale = locale
+        // AppCompat applies the new locale/theme resources without destroying this Activity.
+        // Reinflate only the visible views: the Mesh session and listener must keep running.
+        if (uiChanged) window.decorView.post {
+            if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return@post
+            setTheme(R.style.AppTheme)
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (mode == Configuration.UI_MODE_NIGHT_NO)
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
+            window.statusBarColor = getColor(R.color.bg_header)
+            window.navigationBarColor = getColor(R.color.bg_screen)
+            val settings = settingsFragment()
+            val draftName = settings?.draftDeviceName()
+            settings?.dismissNow()
+            val current = supportFragmentManager.findFragmentById(R.id.fragmentContainer)
+            val replacement = when (current) {
+                is DeviceFragment -> current.recreatedForUi()
+                is DevicesFragment -> DevicesFragment()
+                else -> null
+            }
+            if (replacement != null) supportFragmentManager.beginTransaction()
+                .replace(R.id.fragmentContainer, replacement).commitNow()
+            (findViewById<View>(android.R.id.content) as? android.view.ViewGroup)
+                ?.getChildAt(0)?.setBackgroundColor(getColor(R.color.bg_screen))
+            if (settings != null) SettingsFragment().apply {
+                arguments = Bundle().apply { putString("draft_name", draftName) }
+            }.showNow(supportFragmentManager, "settings")
+        }
         val quality = castSettings?.quality ?: return
         val metrics = screenMetrics()
         caster?.applyScreenSize(quality, metrics.widthPixels, metrics.heightPixels)
@@ -1362,6 +1587,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
                         val active = CastReceiver(identityPair, fingerprint, surface, lifecycleScope,
                             state = { text -> runOnUiThread { if (receivingId == message.castId) receiverDialog?.showState(text) } },
                             size = { w, h -> runOnUiThread { if (receivingId == message.castId) receiverDialog?.videoSize(w, h) } },
+                            jpeg = { bytes -> runOnUiThread { if (receivingId == message.castId) receiverDialog?.showJpeg(bytes) } },
                             audioFailure = { text -> runOnUiThread { if (receivingId == message.castId) { receiverDialog?.setSound(false); receiverDialog?.showAudioError(text) } } },
                             ended = { text -> runOnUiThread { if (receivingId == message.castId) stopReceiving(text) } })
                         receiver = active
@@ -1441,6 +1667,20 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
             is ExplorerMessage -> {
                 lifecycleScope.launch(Dispatchers.Main) {
                     if (session === meshSession) explorerPeer?.receive(message.packet)
+                }
+            }
+            is ShareState -> lifecycleScope.launch(Dispatchers.Main) {
+                if (session === meshSession) {
+                    val firstShareState = shareStatePeers.add(peerUuid)
+                    if (firstShareState && devices.none { it.uuid == peerUuid && it.supportsShareState })
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            runCatching { session.send(ShareState(sharingEnabled(peerUuid))) }
+                        }
+                    getSharedPreferences("mesh_sharing", MODE_PRIVATE).edit()
+                        .putBoolean("remote_$peerUuid", message.enabled)
+                        .putString("name_$peerUuid", peerName).apply()
+                    contentResolver.notifyChange(DocumentsContract.buildRootsUri("$packageName.network"), null)
+                    startFolderMirror()
                 }
             }
             is Goodbye -> lifecycleScope.launch(Dispatchers.Main) { onPeerGoodbye(session) }

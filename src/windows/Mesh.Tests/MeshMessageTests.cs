@@ -6,6 +6,18 @@ namespace Mesh.Tests;
 public class MeshMessageTests
 {
     [Fact]
+    public async Task ShareState_RoundTrips()
+    {
+        using var stream = new MemoryStream();
+        await MeshMessage.WriteAsync(stream, new ShareStateMessage(true));
+        await MeshMessage.WriteAsync(stream, new ShareStateMessage(false));
+        Assert.Equal(new byte[] { 0x0E, 1, 0x0E, 0 }, stream.ToArray());
+        stream.Position = 0;
+        Assert.True(Assert.IsType<ShareStateMessage>(await MeshMessage.ReadAsync(stream)).Enabled);
+        Assert.False(Assert.IsType<ShareStateMessage>(await MeshMessage.ReadAsync(stream)).Enabled);
+    }
+
+    [Fact]
     public async Task ChatSend_RoundTrips()
     {
         using var stream = new MemoryStream();

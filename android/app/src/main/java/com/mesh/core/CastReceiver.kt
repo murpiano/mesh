@@ -15,6 +15,7 @@ class CastReceiver(
     identity: Pair<X509Certificate, PrivateKey>, fingerprint: String,
     private val surface: Surface, private val scope: CoroutineScope,
     private val state: (String) -> Unit, private val size: (Int, Int) -> Unit,
+    private val jpeg: (ByteArray) -> Unit,
     private val audioFailure: (String) -> Unit, private val ended: (String) -> Unit
 ) : Closeable {
     val token = CastChannel.newToken()
@@ -95,6 +96,11 @@ class CastReceiver(
 
         fun push(frame: CastFrame) {
             when (frame.type) {
+                CastFrameType.VIDEO_JPEG -> {
+                    firstPicture = true
+                    if (!announced) { announced = true; state("Receiving screen") }
+                    jpeg(frame.payload)
+                }
                 CastFrameType.VIDEO_CONFIG -> {
                     release(video); video = null; waitingKey = true; announced = false
                     val config = CastCodecConfig.video(frame.payload)

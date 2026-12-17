@@ -45,12 +45,16 @@ internal sealed class MeshDriveManager
         if (exit != 0) DebugLog.Write("Network drive reconnect failed: " + drive + " exit=" + exit);
     }
 
-    public async Task<string> ConnectAsync(string peer)
+    public async Task<string> ConnectAsync(string peer, string? displayName = null)
     {
-        if (!Guid.TryParse(peer, out _)) throw new IOException("Некорректный идентификатор устройства.");
+        if (!Guid.TryParse(peer, out _)) throw new IOException("Invalid device ID.");
         if (_letters.TryGetValue(peer, out var existing))
         {
-            if (await RunNetUseAsync("use", existing) == 0) return existing;
+            if (await RunNetUseAsync("use", existing) == 0)
+            {
+                if (displayName != null) SetDisplayName(peer, displayName);
+                return existing;
+            }
             _letters.TryRemove(peer, out _);
             Save();
         }
@@ -59,15 +63,53 @@ internal sealed class MeshDriveManager
         foreach (var letter in _letters.Values) used.Add(letter[0]);
         var chosen = Enumerable.Range('D', 'Z' - 'D' + 1).Select(c => (char)c)
             .Reverse().FirstOrDefault(c => !used.Contains(c));
-        if (chosen == default) throw new IOException("Нет свободной буквы диска.");
+        if (chosen == default) throw new IOException("No drive letter is available.");
         var drive = chosen + ":";
         var url = $"http://127.0.0.1:{MeshWebDavBridge.Port}/{peer}/";
         var exit = await RunNetUseAsync("use", drive, url, "/persistent:yes");
-        if (exit != 0) throw new IOException("Windows не подключила сетевой диск (net use: " + exit + ").");
+        if (exit != 0) throw new IOException("Windows could not connect the network drive (net use: " + exit + ").");
         _letters[peer] = drive;
         Save();
         SetStartup(true);
+        if (displayName != null) SetDisplayName(peer, displayName);
         return drive;
+    }
+
+    public void SetDisplayName(string peer, string name)
+    {
+        var drive = LetterFor(peer);
+        if (drive == null || string.IsNullOrWhiteSpace(name)) return;
+        var label = SharedFolder.FolderName(name);
+        try
+        {
+            // Same Shell operation as renaming a mapped drive in Explorer. It changes only
+            // the label, not the persistent mapping or the files behind it.
+            var shellType = Type.GetTypeFromProgID("Shell.Application")
+                ?? throw new IOException("Windows Shell is unavailable.");
+            dynamic shell = Activator.CreateInstance(shellType)!;
+            dynamic folder = shell.NameSpace(drive);
+            if (folder == null) throw new IOException("The mapped drive is unavailable.");
+            folder.Self.Name = label;
+        }
+        catch (Exception ex) { DebugLog.Write("Network drive label: " + ex); }
+        try
+        {
+            // WebClient creates two MountPoints2 entries for one mapping. Explorer's
+            // Network Locations list uses the DavWWWRoot entry, while the drive uses
+            // the other entry. Shell rename updates only one of them.
+            using var mounts = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2", writable: true);
+            if (mounts == null) return;
+            var prefix = $"##127.0.0.1@{MeshWebDavBridge.Port}#";
+            foreach (var keyName in mounts.GetSubKeyNames())
+            {
+                if (!keyName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+                    !keyName.EndsWith("#" + peer, StringComparison.OrdinalIgnoreCase)) continue;
+                using var item = mounts.OpenSubKey(keyName, writable: true);
+                item?.SetValue("_LabelFromReg", label, RegistryValueKind.String);
+            }
+        }
+        catch (Exception ex) { DebugLog.Write("Network location label: " + ex); }
     }
 
     public async Task DisconnectAsync(string peer)
@@ -75,7 +117,7 @@ internal sealed class MeshDriveManager
         if (!_letters.TryGetValue(peer, out var drive)) return;
         var exit = await RunNetUseAsync("use", drive, "/delete", "/y");
         if (exit != 0 && await RunNetUseAsync("use", drive) == 0)
-            throw new IOException("Не удалось отключить сетевой диск (net use: " + exit + ").");
+            throw new IOException("Could not remove the network drive (net use: " + exit + ").");
         _letters.TryRemove(peer, out _);
         Save();
         if (_letters.Count == 0) SetStartup(false);
@@ -94,7 +136,7 @@ internal sealed class MeshDriveManager
         var info = new ProcessStartInfo("net.exe") { UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var arg in args) info.ArgumentList.Add(arg);
-        using var process = Process.Start(info) ?? throw new IOException("net.exe не запустился.");
+        using var process = Process.Start(info) ?? throw new IOException("net.exe could not start.");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
@@ -120,10 +162,10 @@ internal sealed class MeshDriveManager
         info.ArgumentList.Add("-NoProfile");
         info.ArgumentList.Add("-Command");
         info.ArgumentList.Add(command);
-        using var process = Process.Start(info) ?? throw new IOException("Служба WebClient не запущена.");
+        using var process = Process.Start(info) ?? throw new IOException("The WebClient service is not running.");
         await process.WaitForExitAsync();
         if (process.ExitCode != 0 || !await IsWebClientReadyAsync())
-            throw new IOException("Служба WebClient не запущена. Подтвердите запрос Windows и повторите.");
+            throw new IOException("The WebClient service is not running. Approve the Windows prompt and try again.");
     }
 
     private static async Task<bool> IsWebClientReadyAsync()
@@ -138,7 +180,7 @@ internal sealed class MeshDriveManager
             "$p.FileInformationCacheLifeTimeInSec -eq 0 -and $p.FileNotFoundCacheLifeTimeInSec -eq 0 -and " +
             "$p.DirectoryCacheLifeTimeInSec -eq 0 -and $q.FileInformationCacheLifeTimeInSec -eq 0 -and " +
             "$q.FileNotFoundCacheLifeTimeInSec -eq 0 -and $q.DirectoryCacheLifeTimeInSec -eq 0) { 'READY' }");
-        using var process = Process.Start(info) ?? throw new IOException("Не удалось проверить службу WebClient.");
+        using var process = Process.Start(info) ?? throw new IOException("Could not check the WebClient service.");
         var output = await process.StandardOutput.ReadToEndAsync();
         await process.WaitForExitAsync();
         return process.ExitCode == 0 && output.Trim() == "READY";
@@ -149,7 +191,7 @@ internal sealed class MeshDriveManager
         using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
         if (enabled)
         {
-            var exe = Environment.ProcessPath ?? throw new IOException("Путь приложения неизвестен.");
+            var exe = Environment.ProcessPath ?? throw new IOException("Application path is unavailable.");
             key.SetValue(MeshApp.Name, '"' + exe + '"');
         }
         else key.DeleteValue(MeshApp.Name, false);

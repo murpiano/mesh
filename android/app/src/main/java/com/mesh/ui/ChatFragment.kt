@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -18,6 +19,8 @@ import androidx.recyclerview.widget.RecyclerView
 import com.mesh.R
 import com.mesh.core.ChatMessage
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.CancellationException
 
 /**
  * One device's chat section, shown inside its [DeviceFragment] page (raw/design/2.jpg). Always
@@ -83,6 +86,17 @@ class ChatFragment : Fragment(R.layout.fragment_chat) {
         }
 
         hintText = view.findViewById(R.id.notConnectedHint)
+        view.findViewById<Button>(R.id.getClipboardButton).setOnClickListener { button ->
+            viewLifecycleOwner.lifecycleScope.launch {
+                val status = view.findViewById<TextView>(R.id.clipboardStatus)
+                button.isEnabled = false; status.text = "Getting clipboard..."
+                try { mainActivity.takeClipboard(peerUuid); status.text = "Clipboard received." }
+                catch (_: TimeoutCancellationException) { status.text = "No reply. Open Mesh on the other device and try again." }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { status.text = if (e is java.io.IOException) e.message else "Cannot access the clipboard. Try again." }
+                finally { button.isEnabled = true }
+            }
+        }
         val input = view.findViewById<EditText>(R.id.chatInputEditText)
         inputEditText = input
         val send = view.findViewById<TextView>(R.id.sendButton)

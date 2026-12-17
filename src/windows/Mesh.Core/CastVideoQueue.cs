@@ -36,6 +36,13 @@ public sealed class CastVideoQueue
                 _waitingForKeyframe = true;
                 return;
             }
+            if (frame.Type == CastFrameType.VideoJpeg)
+            {
+                DiscardPending();
+                _frames.Enqueue(frame);
+                _ready.Writer.TryWrite(true);
+                return;
+            }
             if (frame.Type == CastFrameType.VideoKey)
             {
                 // A new independently decodable frame can replace any pending old pictures.

@@ -13,6 +13,7 @@ public class CastFrameTests
     [InlineData(CastFrameType.AudioData)]
     [InlineData(CastFrameType.CapturePaused)]
     [InlineData(CastFrameType.CaptureResumed)]
+    [InlineData(CastFrameType.VideoJpeg)]
     public async Task EveryFrameType_RoundTrips(CastFrameType type)
     {
         using var stream = new MemoryStream();

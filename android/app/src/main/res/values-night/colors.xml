@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark palette per raw/design/1.jpg + 2.jpg. The app is always dark (not DayNight) — see
+         AppTheme in themes.xml. -->
+    <color name="bg_screen">#FF0C2036</color>
+    <color name="bg_header">#FF193553</color>
+    <color name="bg_card">#FF1D3B59</color>
+    <color name="bg_row_selected">#FF2B5275</color>
+    <color name="bg_bubble_peer">#FF1D3B59</color>
+    <color name="bg_bubble_self">#FF2B5275</color>
+    <!-- Shared "this row/message is the one its popup belongs to" highlight — used for both a
+         device row and a chat bubble. -->
+    <color name="bg_selected_active">#FF276380</color>
+    <!-- Popups (device long-press menu, message menu, "+" menu, confirm dialogs): lighter than
+         the screen behind them, with muted-but-legible text — one shared look everywhere. -->
+    <color name="bg_popup">#FF193553</color>
+    <color name="divider_popup">#FF3A617C</color>
+
+    <!-- Touch feedback: the ripple every tappable thing carries, and the tint it holds while
+         pressed. Twins of BgHover/BgPressed in the desktop app's Theme.xaml. -->
+    <color name="ripple">#33FFFFFF</color>
+    <color name="bg_pressed">#FF2B5275</color>
+
+    <color name="text_primary">#FFF5FAFF</color>
+    <color name="text_secondary">#FFADC5D8</color>
+    <color name="text_muted">#FFD2E1ED</color>
+    <color name="divider">#FF3A617C</color>
+
+    <color name="status_online">#FF55D49B</color>
+    <color name="status_offline_ring">#FF8299AA</color>
+
+    <!-- The 0/1 switch in a device row: its track when off, and the knob that carries the mark.
+         On, the track takes status_online. Twins of ToggleTrackOff/ToggleKnob in Theme.xaml. -->
+    <color name="toggle_track_off">#FF36566F</color>
+    <color name="toggle_knob">#FFF5FAFF</color>
+
+    <!-- Popup item color by meaning: affirmative/connect actions, destructive/negative ones. -->
+    <color name="action_positive">#FF55D49B</color>
+    <color name="action_negative">#FFFF453A</color>
+
+    <color name="conn_connected">#FF55D49B</color>
+    <color name="conn_disconnected">#FFADC5D8</color>
+    <color name="conn_unpaired">#FFFF7771</color>
+    <color name="conn_offline">#FF8299AA</color>
+</resources>

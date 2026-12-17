@@ -15,6 +15,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Mesh.Core;
+using Microsoft.Web.WebView2.Core;
 using Forms = System.Windows.Forms;
 
 namespace Mesh.App;
@@ -67,7 +68,7 @@ public partial class MainWindow : Window, IPairingPrompt
 
     /// <summary>The connection status shown on a device page: stripe color plus its label.
     /// Same four states and colors as the Android app.</summary>
-    private enum ConnectionStatus { Connected, Disconnected, Unpaired, Offline }
+    private enum ConnectionStatus { Connected, Disconnected, Unpaired, Offline, Available }
 
     private enum Section { Chat, Cast, Explorer }
 
@@ -75,17 +76,28 @@ public partial class MainWindow : Window, IPairingPrompt
     // Live mDNS presence, keyed by uuid. Source of truth for "is this device online right now";
     // merged with PairedDeviceStore (on disk) into _deviceRows, the unified list the UI binds to.
     private readonly Dictionary<string, DiscoveredDevice> _discovered = new();
+    private IReadOnlyList<string> _lanHosts = Array.Empty<string>();
+    private CancellationTokenSource? _lanScan;
     private readonly ObservableCollection<DeviceRow> _deviceRows = new();
     private readonly Dictionary<string, DateTimeOffset> _driveAutoDialAfter = new();
     // The Settings page's blacklist, same "replace, don't mutate" convention as _deviceRows.
     private readonly ObservableCollection<BlockedDevice> _blockedRows = new();
     private readonly X509Certificate2 _identity;
     private readonly string _selfUuid;
-    private readonly string _selfName = Environment.MachineName + MeshApp.DeviceNameSuffix;
+    private readonly string _deviceNamePath = Path.Combine(MeshDir, "device_name.txt");
+    private string _selfName = Environment.MachineName + MeshApp.DeviceNameSuffix;
+    private bool _deviceNameSaved;
+    private readonly string _themePath = Path.Combine(MeshDir, "theme.txt");
+    private readonly string _languagePath = Path.Combine(MeshDir, "language.txt");
+    private string _theme = "dark";
+    private string _language = "en";
+    internal string LocalDeviceName => _selfName;
     private readonly PairingListener _listener;
     private readonly CancellationTokenSource _shutdown = new();
     private ExplorerPeer? _explorerPeer;
     private readonly MeshDriveManager _drives = new();
+    private readonly ShareAccessStore _sharing = new(MeshDir);
+    private readonly HashSet<string> _shareStatePeers = new();
     private readonly MeshDriveRefreshMonitor _driveRefresh;
     private MeshWebDavBridge? _webDav;
     private Forms.NotifyIcon? _trayIcon;
@@ -112,6 +124,9 @@ public partial class MainWindow : Window, IPairingPrompt
     private TextBox? _selectionBubble;
     // The one cast this PC is currently receiving, if any. One at a time, like the session.
     private CastSession? _castSession;
+    private string? _outboundCastId;
+    private CancellationTokenSource? _outboundCastStop;
+    private bool _outboundCastReady;
 
     // All pairing work is marshalled onto the UI thread, so a plain flag is enough to keep
     // a double-click or an incoming connection from racing an attempt already in flight.
@@ -194,6 +209,11 @@ public partial class MainWindow : Window, IPairingPrompt
     public MainWindow()
     {
         InitializeComponent();
+        AuthorshipWeb.Source = new Uri(Path.Combine(AppContext.BaseDirectory, "Resources", "signature-pointer.html"));
+        if (File.Exists(_themePath) && File.ReadAllText(_themePath).Trim() == "light") _theme = "light";
+        if (File.Exists(_languagePath) && File.ReadAllText(_languagePath).Trim() == "ru") _language = "ru";
+        ApplyTheme();
+        ApplyLanguage();
         _driveRefresh = new MeshDriveRefreshMonitor(_drives);
         Title = MeshApp.Name;
         CastControlsPanel.SettingsChanged += SendCastSettings;
@@ -211,11 +231,19 @@ public partial class MainWindow : Window, IPairingPrompt
         // Loaded once and cached for the window's lifetime.
         _identity = IdentityStore.LoadOrCreate(Path.Combine(MeshDir, "identity.pfx"));
         _selfUuid = DeviceIdentity.GetOrCreateUuid(Path.Combine(MeshDir, "device_id.txt"));
+        if (File.Exists(_deviceNamePath))
+        {
+            var saved = File.ReadAllText(_deviceNamePath).Trim();
+            if (saved.Length is > 0 and <= 64 && !saved.Any(char.IsControl)) _selfName = saved;
+        }
+        try { SharedFolder.OpenLocalInDocuments(_selfName); }
+        catch (Exception ex) { DebugLog.Write("Local shared folder: " + ex); }
+        DeviceNameBox.Text = _selfName;
 
         // Port 0: the OS picks a free ephemeral port; that actual port is what we advertise.
         _listener = PairingListener.Open(59330);
         try { _webDav = new MeshWebDavBridge(uuid => _meshPeerUuid == uuid &&
-            _meshSession?.State == MeshSessionState.Connected ? _explorerPeer?.Remote : null); }
+            _meshSession?.State == MeshSessionState.Connected && _sharing.Remote(uuid) ? _explorerPeer?.Remote : null); }
         catch (Exception ex) { DebugLog.Write("WebDAV listener failed: " + ex); }
         _ = ListenLoopAsync();
         StartDiscovery();
@@ -255,6 +283,9 @@ public partial class MainWindow : Window, IPairingPrompt
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         RebuildDeviceRows(); // show already-paired devices immediately, even before mDNS finds any
+        foreach (var paired in PairedDeviceStore.Load(_pairedDevicesPath))
+            if (_drives.LetterFor(paired.Uuid) != null)
+                _drives.SetDisplayName(paired.Uuid, paired.Name);
     }
 
     /// <summary>Not part of the app: diagnostics only. The Android app dropped its status line
@@ -273,8 +304,12 @@ public partial class MainWindow : Window, IPairingPrompt
         DevicesPage.Visibility = Visibility.Collapsed;
         SettingsPage.Visibility = Visibility.Collapsed;
         DevicePage.Visibility = Visibility.Visible;
+        var paired = _deviceRows.FirstOrDefault(r => r.Uuid == uuid)?.IsPaired == true;
+        ChatSectionTab.Opacity = paired ? 1 : 0.4;
+        ExplorerSectionTab.Opacity = paired ? 1 : 0.4;
         ChatInputBox.Clear();
-        SelectSection(Section.Chat);
+        CastTechnologySelect.SelectedIndex = 0;
+        SelectSection(paired ? Section.Chat : Section.Cast);
         ReloadChat(uuid);
         RefreshDevicePageState();
         RefreshCastSection();
@@ -295,15 +330,150 @@ public partial class MainWindow : Window, IPairingPrompt
     private void OpenSettingsPage()
     {
         _popup.Dismiss();
-        _openPeerUuid = null;
-        _chatRows.Clear();
         RebuildBlockedRows();
-        DevicePage.Visibility = Visibility.Collapsed;
-        DevicesPage.Visibility = Visibility.Collapsed;
         SettingsPage.Visibility = Visibility.Visible;
     }
 
+    private void CloseSettings_Click(object sender, RoutedEventArgs e) => SettingsPage.Visibility = Visibility.Collapsed;
+    private void LanguageRu_Click(object sender, RoutedEventArgs e) => SetLanguage("ru");
+    private void LanguageEn_Click(object sender, RoutedEventArgs e) => SetLanguage("en");
+    private void ThemeDark_Click(object sender, RoutedEventArgs e) => SetTheme("dark");
+    private void ThemeLight_Click(object sender, RoutedEventArgs e) => SetTheme("light");
+
+    private void SetLanguage(string value)
+    {
+        _language = value;
+        Directory.CreateDirectory(MeshDir);
+        File.WriteAllText(_languagePath, value);
+        ApplyLanguage();
+        RebuildDeviceRows();
+    }
+
+    private void ApplyLanguage()
+    {
+        var ru = _language == "ru";
+        SettingsHeading.Text = ru ? "Настройки" : "Settings";
+        DeviceNameLabel.Text = ru ? "Имя устройства" : "Device name";
+        SaveDeviceNameButton.Content = _deviceNameSaved ? (ru ? "Сохранено ✓" : "Saved ✓")
+            : (ru ? "Сохранить" : "Save");
+        if (_deviceNameSaved) DeviceNameError.Text = ru ? "Имя устройства сохранено." : "Device name saved.";
+        LanguageLabel.Text = ru ? "Язык" : "Language";
+        ThemeLabel.Text = ru ? "Тема" : "Theme";
+        ThemeDark.Content = ru ? "Тёмная" : "Dark";
+        ThemeLight.Content = ru ? "Светлая" : "Light";
+        CloseSettingsButton.Content = ru ? "Закрыть" : "Close";
+        BlacklistHeading.Text = ru ? "Чёрный список" : "Blacklist";
+        NoBlockedDevicesText.Text = ru ? "Нет заблокированных устройств." : "No blocked devices.";
+        ChatSectionLabel.Text = ru ? "чат" : "chat";
+        ExplorerSectionLabel.Text = ru ? "общая папка" : "shared";
+        CastSectionLabel.Text = ru ? "трансляция" : "cast";
+        DevicesHeading.Text = ru ? "Устройства" : "Devices";
+        DevicesStatusHeading.Text = ru ? "Статус" : "Status";
+        DevicesNameHeading.Text = ru ? "Имя" : "Name";
+        DevicesStateHeading.Text = ru ? "Состояние" : "State";
+        ExplorerSection.SetLanguage(ru);
+        DeviceRow.UseRussian = ru;
+        LanguageRu.Tag = ru ? "active" : null;
+        LanguageEn.Tag = ru ? null : "active";
+    }
+
+    private void SetTheme(string value)
+    {
+        _theme = value;
+        Directory.CreateDirectory(MeshDir);
+        File.WriteAllText(_themePath, value);
+        ApplyTheme();
+    }
+
+    private void ApplyTheme()
+    {
+        var light = _theme == "light";
+        var colors = new Dictionary<string, (string dark, string light)>
+        {
+            ["BgScreen"] = ("#0C2036", "#F3EDDF"), ["BgHeader"] = ("#193553", "#E0D5C3"),
+            ["BgCard"] = ("#1D3B59", "#FFFDF8"), ["BgBubblePeer"] = ("#1D3B59", "#FFFDF8"),
+            ["BgBubbleSelf"] = ("#2B5275", "#E8DFD0"),
+            ["BgBubblePeerHover"] = ("#2B5275", "#D3C3A9"), ["BgBubbleSelfHover"] = ("#365F82", "#D3C3A9"),
+            ["BgHover"] = ("#2B5275", "#D3C3A9"),
+            ["BgPressed"] = ("#365F82", "#D3C3A9"), ["BgPopup"] = ("#193553", "#FFFDF8"),
+            ["BgPopupItemPressed"] = ("#2B5275", "#D3C3A9"), ["BgMdnsError"] = ("#3A1F1D", "#F8E2DF"),
+            ["Divider"] = ("#3A617C", "#B7A88F"), ["DividerPopup"] = ("#3A617C", "#B7A88F"),
+            ["TextPrimary"] = ("#F5FAFF", "#152B3C"), ["TextSecondary"] = ("#ADC5D8", "#5E6870"),
+            ["TextMuted"] = ("#D2E1ED", "#3B4B56"), ["StatusOnline"] = ("#55D49B", "#22815D"),
+            ["StatusOfflineRing"] = ("#8299AA", "#8D968F"),
+            ["ActionPositive"] = ("#55D49B", "#22815D"), ["ActionNegative"] = ("#FF453A", "#C44743"),
+            ["ConnConnected"] = ("#55D49B", "#22815D"), ["ConnDisconnected"] = ("#ADC5D8", "#5E6870"),
+            ["ConnUnpaired"] = ("#FF7771", "#C44743"), ["ConnOffline"] = ("#8299AA", "#8D968F"),
+            ["ToggleTrackOff"] = ("#36566F", "#B7A88F"),
+            ["BgSelectedActive"] = ("#276380", "#C9E5E8")
+        };
+        foreach (var (key, pair) in colors)
+            Application.Current.Resources[key] = new SolidColorBrush(
+                (Color)ColorConverter.ConvertFromString(light ? pair.light : pair.dark));
+        ThemeDark.Tag = light ? null : "active";
+        ThemeLight.Tag = light ? "active" : null;
+        RefreshDevicePageState();
+    }
+
+    private void AuthorshipBadge_Click(object sender, RoutedEventArgs e) =>
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/murpiano") { UseShellExecute = true });
+
+    private void AuthorshipWeb_Initialized(object sender, CoreWebView2InitializationCompletedEventArgs e)
+    {
+        if (!e.IsSuccess)
+        {
+            DebugLog.Write("Authorship WebView: " + e.InitializationException);
+            AuthorshipWeb.Visibility = Visibility.Collapsed;
+            AuthorshipFallback.Visibility = Visibility.Visible;
+            return;
+        }
+        AuthorshipWeb.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+        AuthorshipWeb.CoreWebView2.Settings.IsStatusBarEnabled = false;
+        AuthorshipWeb.CoreWebView2.NewWindowRequested += (_, args) =>
+        {
+            args.Handled = true;
+            if (args.Uri == "https://github.com/murpiano")
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(args.Uri) { UseShellExecute = true });
+        };
+    }
+
     private void GearButton_Click(object sender, RoutedEventArgs e) => OpenSettingsPage();
+
+    private void DeviceNameBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (SaveDeviceNameButton == null) return;
+        _deviceNameSaved = false;
+        SaveDeviceNameButton.IsEnabled = DeviceNameBox.Text.Trim() != _selfName;
+        SaveDeviceNameButton.Content = _language == "ru" ? "Сохранить" : "Save";
+        if (DeviceNameError != null) DeviceNameError.Text = "";
+    }
+
+    private void SaveDeviceName_Click(object sender, RoutedEventArgs e)
+    {
+        var name = DeviceNameBox.Text.Trim();
+        if (name.Length is < 1 or > 64 || name.Any(char.IsControl))
+        {
+            DeviceNameError.Text = "Enter a device name up to 64 characters.";
+            return;
+        }
+        try
+        {
+            SharedFolder.OpenLocalInDocuments(name, _selfName);
+            Directory.CreateDirectory(MeshDir);
+            File.WriteAllText(_deviceNamePath, name);
+            _selfName = name;
+            ExplorerSection.RefreshLocalFolder();
+            if (_meshPeerUuid is { } peer && _meshSession?.State == MeshSessionState.Connected)
+                SetSharing(peer, _sharing.Own(peer));
+            _discovery.UpdateAdvertisement(_selfUuid, name, "windows", _listener.Port);
+            _deviceNameSaved = true;
+            SaveDeviceNameButton.IsEnabled = false;
+            SaveDeviceNameButton.Content = _language == "ru" ? "Сохранено ✓" : "Saved ✓";
+            DeviceNameError.Foreground = Brush("ActionPositive");
+            DeviceNameError.Text = _language == "ru" ? "Имя устройства сохранено." : "Device name saved.";
+        }
+        catch (Exception ex) { DeviceNameError.Foreground = Brush("ActionNegative"); DeviceNameError.Text = ex.Message; }
+    }
 
     private void MeshTitle_Click(object sender, RoutedEventArgs e) => OpenDevicesPage();
 
@@ -318,18 +488,23 @@ public partial class MainWindow : Window, IPairingPrompt
     /// <summary>The active section tab reads as a darker patch with brighter text — no underline.</summary>
     private void SelectSection(Section section)
     {
+        if (section != Section.Cast && _openPeerUuid != null &&
+            _deviceRows.FirstOrDefault(r => r.Uuid == _openPeerUuid)?.IsPaired != true)
+        {
+            if (!_openPeerUuid.StartsWith("lan:", StringComparison.Ordinal)) ShowToast("Connect with Mesh");
+            return;
+        }
         _popup.Dismiss();
         ChatSection.Visibility = section == Section.Chat ? Visibility.Visible : Visibility.Collapsed;
-        ClipboardBar.Visibility = section == Section.Chat ? Visibility.Visible : Visibility.Collapsed;
         CastSection.Visibility = section == Section.Cast ? Visibility.Visible : Visibility.Collapsed;
         ExplorerSection.Visibility = section == Section.Explorer ? Visibility.Visible : Visibility.Collapsed;
         // Tag, not Background: the style's pointer triggers would lose to a background set here.
         ChatSectionTab.Tag = section == Section.Chat ? "active" : null;
         CastSectionTab.Tag = section == Section.Cast ? "active" : null;
         ExplorerSectionTab.Tag = section == Section.Explorer ? "active" : null;
-        ChatSectionLabel.Foreground = Brush(section == Section.Chat ? "TextPrimary" : "TextSecondary");
-        CastSectionLabel.Foreground = Brush(section == Section.Cast ? "TextPrimary" : "TextSecondary");
-        ExplorerSectionLabel.Foreground = Brush(section == Section.Explorer ? "TextPrimary" : "TextSecondary");
+        ChatSectionLabel.SetResourceReference(TextBlock.ForegroundProperty, section == Section.Chat ? "TextPrimary" : "TextSecondary");
+        CastSectionLabel.SetResourceReference(TextBlock.ForegroundProperty, section == Section.Cast ? "TextPrimary" : "TextSecondary");
+        ExplorerSectionLabel.SetResourceReference(TextBlock.ForegroundProperty, section == Section.Explorer ? "TextPrimary" : "TextSecondary");
         if (section == Section.Chat) ScrollChatToEnd();
         if (section == Section.Explorer)
         {
@@ -388,8 +563,17 @@ public partial class MainWindow : Window, IPairingPrompt
     /// popup (right-click) is how it gets paired.</summary>
     private void DeviceRow_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement { DataContext: DeviceRow row } || !row.IsPaired) return;
+        if (sender is not FrameworkElement { DataContext: DeviceRow row } ||
+            (!row.IsPaired && !row.SupportsCast)) return;
         OpenDevicePage(row.Uuid, row.Name);
+    }
+
+    private void DeviceState_DropDownClosed(object sender, EventArgs e)
+    {
+        if (sender is not ComboBox { DataContext: DeviceRow row } selector ||
+            selector.SelectedItem is not string selected || selected == row.StateLabel) return;
+        if (row.IsConnecting) { _pendingDialerSession?.Dispose(); return; }
+        HandleDeviceAction(selected == row.ConnectedStateLabel ? "Connect" : "Disconnect", row);
     }
 
     /// <summary>The row's 0/1 switch: flicking it on connects (pairing first if this device has
@@ -415,9 +599,74 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         if (sender is not FrameworkElement { DataContext: DeviceRow row }) return;
         e.Handled = true;
-        _popup.Show(new[] { "Mesh" }, _ => ShowToast("Start screen casting on the phone."),
-            enabled: _ => row.SupportsCast,
+        _popup.Show(new[] { "Mesh" }, _ =>
+        {
+            if (_outboundCastId != null) StopOutboundCast("Stopped on this PC.");
+            else StartOutboundCast(row);
+        }, enabled: _ => row.SupportsCast && row.SupportsJpeg && row.IsConnectedNow,
             availableColor: (Brush)Application.Current.FindResource("TextPrimary"));
+    }
+
+    private void StartOutboundCast(DeviceRow row)
+    {
+        if (_meshSession?.State != MeshSessionState.Connected || _meshPeerUuid != row.Uuid) return;
+        if (_castSession != null) { ShowToast("Stop the incoming cast first."); return; }
+        _outboundCastId = Guid.NewGuid().ToString();
+        _outboundCastReady = false;
+        _outboundCastStop = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        _ = _meshSession.SendAsync(new CastStartMessage(_outboundCastId));
+        RefreshCastSection();
+        ShowToast("Waiting for " + row.Name + " to receive the screen...");
+        var castId = _outboundCastId;
+        var cancellation = _outboundCastStop.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(30), cancellation);
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (_outboundCastId == castId && !_outboundCastReady)
+                        StopOutboundCast("Receiver did not answer.");
+                });
+            }
+            catch (OperationCanceledException) { }
+        });
+    }
+
+    private void StopOutboundCast(string reason)
+    {
+        var id = _outboundCastId;
+        if (id == null) return;
+        _outboundCastId = null;
+        _outboundCastReady = false;
+        _outboundCastStop?.Cancel();
+        _outboundCastStop?.Dispose();
+        _outboundCastStop = null;
+        if (_meshSession?.State == MeshSessionState.Connected)
+            _ = _meshSession.SendAsync(new CastStopMessage(id, reason));
+        RefreshCastSection();
+    }
+
+    private async void OnCastReadyReceived(CastReadyMessage message, string peerUuid, MeshSession session)
+    {
+        if (_outboundCastId != message.CastId || !ReferenceEquals(session, _meshSession) ||
+            peerUuid != _meshPeerUuid || _outboundCastStop == null) return;
+        _outboundCastReady = true;
+        var stop = _outboundCastStop;
+        try
+        {
+            var fingerprint = PairedDeviceStore.Find(_pairedDevicesPath, peerUuid)?.Fingerprint
+                ?? throw new IOException("Pair this device again.");
+            using var channel = await CastChannel.ConnectAsync(_identity, _meshPeerEndpoint.Ip,
+                message.Port, message.Token, stop.Token, expectedFingerprint: fingerprint);
+            if (_outboundCastId != message.CastId) return;
+            ShowToast("Sharing this PC's screen.");
+            await DesktopCaster.RunAsync(channel, stop.Token);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception ex) { ShowToast("Cast stopped: " + ex.Message); }
+        finally { if (_outboundCastId == message.CastId) StopOutboundCast("Screen sharing ended."); }
     }
 
     /// <summary>Right-click (the Android long-press): this device's actions, with its row
@@ -425,6 +674,7 @@ public partial class MainWindow : Window, IPairingPrompt
     private void DeviceRow_RightClick(object sender, MouseButtonEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: DeviceRow row }) return;
+        if (row.IsLanOnly) return;
         e.Handled = true;
         _popup.Show(ActionsFor(row), action => HandleDeviceAction(action, row), onDismiss: () =>
         {
@@ -470,7 +720,8 @@ public partial class MainWindow : Window, IPairingPrompt
     private ConnectionStatus ConnectionStatusFor(string uuid)
     {
         var row = _deviceRows.FirstOrDefault(r => r.Uuid == uuid);
-        if (row == null || !row.IsPaired) return ConnectionStatus.Unpaired;
+        if (row == null) return ConnectionStatus.Unpaired;
+        if (!row.IsPaired) return row.SupportsCast ? ConnectionStatus.Available : ConnectionStatus.Unpaired;
         if (row.IsConnectedNow) return ConnectionStatus.Connected;
         return row.IsOnline ? ConnectionStatus.Disconnected : ConnectionStatus.Offline;
     }
@@ -485,14 +736,15 @@ public partial class MainWindow : Window, IPairingPrompt
         {
             ConnectionStatus.Connected => ("ConnConnected", "connected"),
             ConnectionStatus.Disconnected => ("ConnDisconnected", "disconnect"),
+            ConnectionStatus.Available => ("ConnConnected", "available"),
             ConnectionStatus.Unpaired => ("ConnUnpaired", "unpaired"),
             _ => ("ConnOffline", "offline")
         };
-        ConnectionStatusStripe.Background = Brush(brushKey);
+        ConnectionStatusStripe.Background = label == "connected" ? Brush(brushKey) : Brushes.Transparent;
         ConnectionStatusLabel.Foreground = Brush(brushKey);
         ConnectionStatusLabel.Text = label;
 
-        var isActive = _meshPeerUuid == _openPeerUuid && _meshSession != null;
+        var isActive = _meshPeerUuid == _openPeerUuid && _meshSession?.State == MeshSessionState.Connected;
         ChatInputBox.IsEnabled = isActive;
         SendButton.IsEnabled = isActive;
         NotConnectedHint.Visibility = isActive ? Visibility.Collapsed : Visibility.Visible;
@@ -659,6 +911,29 @@ public partial class MainWindow : Window, IPairingPrompt
             device => Dispatcher.InvokeAsync(() => OnDeviceFound(device)),
             uuid => Dispatcher.InvokeAsync(() => OnDeviceLost(uuid)),
             _ => Dispatcher.InvokeAsync(ShowMdnsError));
+        _lanScan?.Cancel();
+        var scan = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        _lanScan = scan;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var hosts = await LanScanner.ScanAsync(scan.Token);
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (_lanScan != scan) return;
+                    _lanHosts = hosts;
+                    RebuildDeviceRows();
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { DebugLog.Write("LAN scan: " + ex); }
+            finally
+            {
+                await Dispatcher.InvokeAsync(() => { if (_lanScan == scan) _lanScan = null; });
+                scan.Dispose();
+            }
+        });
     }
 
     private void ShowMdnsError() => MdnsErrorBanner.Visibility = Visibility.Visible;
@@ -669,6 +944,12 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         if (device.Uuid == _selfUuid) return; // our own announcement
         _discovered[device.Uuid] = device; // same peer, possibly new IP/port after a restart
+        if (_drives.LetterFor(device.Uuid) != null) _drives.SetDisplayName(device.Uuid, device.Name);
+        if (_meshPeerUuid == device.Uuid)
+        {
+            _meshPeerName = device.Name;
+            if (ExplorerSection.Visibility == Visibility.Visible) BindExplorer();
+        }
         RebuildDeviceRows();
         if (_drives.LetterFor(device.Uuid) == null || _pairingInFlight || _userDisconnected ||
             _meshSession?.State == MeshSessionState.Connected ||
@@ -716,13 +997,17 @@ public partial class MainWindow : Window, IPairingPrompt
                 _meshSession.State == MeshSessionState.Connected;
             var isConnecting = _connectingUuid == uuid;
             var ip = isOnline ? discovered!.IpAddress : pairedDevice?.LastIp ?? "";
-            var port = isOnline ? discovered!.Port : 0;
+            var port = isOnline ? discovered!.Port : isPaired && ip.Length > 0 ? 59330 : 0;
             return new DeviceRow(uuid, name, isOnline, isPaired, isConnectedNow, isConnecting, ip, port,
                 IsHighlighted: _highlightedDeviceUuid == uuid,
-                SupportsCast: isOnline && discovered!.SupportsCast);
+                SupportsCast: isOnline && discovered!.SupportsCast,
+                SupportsJpeg: isOnline && discovered!.SupportsJpeg);
         })
-        .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
         .ToList();
+        var knownIps = rows.Select(r => r.IpAddress).Where(ip => ip.Length > 0).ToHashSet();
+        rows.AddRange(_lanHosts.Where(ip => !knownIps.Contains(ip))
+            .Select(ip => new DeviceRow("lan:" + ip, ip, true, false, false, false, ip, 0, false, false)));
+        rows = rows.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
 
         _deviceRows.Clear();
         foreach (var row in rows) _deviceRows.Add(row);
@@ -910,6 +1195,8 @@ public partial class MainWindow : Window, IPairingPrompt
         if (!confirmed) return;
 
         if (_meshPeerUuid == target.Uuid) await DisconnectCurrentSessionAsync();
+        await _drives.DisconnectAsync(target.Uuid);
+        _sharing.Forget(target.Uuid);
         PairedDeviceStore.Remove(_pairedDevicesPath, target.Uuid);
         // Unpairing loses the chat too, same as the trust record — the peer's own copy is
         // untouched (unpair is local-only) and restores ours if we re-pair with them later (see
@@ -936,6 +1223,8 @@ public partial class MainWindow : Window, IPairingPrompt
 
         if (target.IsConnecting) _pendingDialerSession?.Dispose();
         if (_meshPeerUuid == target.Uuid) await DisconnectCurrentSessionAsync();
+        await _drives.DisconnectAsync(target.Uuid);
+        _sharing.Forget(target.Uuid);
         PairedDeviceStore.Remove(_pairedDevicesPath, target.Uuid);
         ChatHistoryStore.DeleteForPeer(_chatDbPath, target.Uuid);
         BlockedDeviceStore.Add(_blockedDevicesPath,
@@ -975,7 +1264,7 @@ public partial class MainWindow : Window, IPairingPrompt
     private async Task AttachMeshSessionAsync(PairingSession session, string peerUuid, string peerName,
         (string Ip, int Port) peerEndpoint)
     {
-        var sharedRoot = SharedFolder.Open(MeshDir, peerUuid);
+        var sharedRoot = SharedFolder.OpenLocalInDocuments(_selfName);
         var (transportClient, transportStream) = session.DetachTransport();
         var previous = _meshSession;
         var previousPeerUuid = _meshPeerUuid;
@@ -985,9 +1274,19 @@ public partial class MainWindow : Window, IPairingPrompt
         // The state handler only reads `current` once marshalled onto the UI thread, which is after
         // this (UI-thread) method has assigned it below.
         MeshSession? current = null;
+        var earlyGate = new object();
+        var earlyMessages = new Queue<MeshMessage>();
+        var ready = false;
         current = MeshSession.FromTransport(transportClient, transportStream, peerUuid,
             peerEndpoint.Ip, peerEndpoint.Port,
-            onMessageReceived: message => OnMeshMessageReceived(message, peerUuid, peerName, current!),
+            onMessageReceived: message =>
+            {
+                lock (earlyGate)
+                {
+                    if (!ready) { earlyMessages.Enqueue(message); return; }
+                }
+                OnMeshMessageReceived(message, peerUuid, peerName, current!);
+            },
             onStateChanged: state => Dispatcher.InvokeAsync(() => OnMeshSessionStateChanged(current!, state)));
         _meshSession = current;
         _clipboardPeer?.Dispose();
@@ -1001,7 +1300,8 @@ public partial class MainWindow : Window, IPairingPrompt
         _controlPeer = new ControlPeer(packet => current.SendAsync(new ControlMessage(packet)),
             (packet, token) => ServeRemoteControlAsync(current, peerName, packet, token));
         _explorerPeer?.Dispose();
-        _explorerPeer = new ExplorerPeer(new ExplorerStore(new[] { sharedRoot }), packet => current.SendAsync(new ExplorerMessage(packet)));
+        _explorerPeer = new ExplorerPeer(new ExplorerStore(_sharing.Own(peerUuid) ? new[] { sharedRoot } : Array.Empty<string>()),
+            packet => current.SendAsync(new ExplorerMessage(packet)));
         _meshPeerUuid = peerUuid;
         _meshPeerName = peerName;
         _meshPeerEndpoint = peerEndpoint;
@@ -1022,6 +1322,15 @@ public partial class MainWindow : Window, IPairingPrompt
         });
         if (ExplorerSection.Visibility == Visibility.Visible) BindExplorer();
         RebuildDeviceRows();
+        lock (earlyGate)
+        {
+            while (earlyMessages.Count > 0)
+                OnMeshMessageReceived(earlyMessages.Dequeue(), peerUuid, peerName, current);
+            ready = true;
+        }
+        if (_shareStatePeers.Contains(peerUuid) ||
+            _discovered.TryGetValue(peerUuid, out var sharePeer) && sharePeer.SupportsShareState)
+            _ = current.SendAsync(new ShareStateMessage(_sharing.Own(peerUuid)));
 
         // Each side blasts its own local history for this conversation, independently; the
         // other merges in anything it's missing (see OnMeshMessageReceived's ChatHistorySyncMessage
@@ -1054,6 +1363,7 @@ public partial class MainWindow : Window, IPairingPrompt
         RebuildDeviceRows();
         if (state == MeshSessionState.Disconnected)
         {
+            StopOutboundCast("Connection lost.");
             _driveRefresh.Stop();
             _clipboardPeer?.Dispose(); _clipboardPeer = null;
             _controlPeer?.Dispose(); _controlPeer = null; _remoteControlAllowed = false;
@@ -1335,6 +1645,9 @@ public partial class MainWindow : Window, IPairingPrompt
             case ExplorerMessage explorer:
                 Dispatcher.InvokeAsync(() => { if (ReferenceEquals(session, _meshSession)) _explorerPeer?.Receive(explorer.Packet); });
                 return;
+            case ShareStateMessage share:
+                Dispatcher.InvokeAsync(() => OnShareStateReceived(peerUuid, peerName, share.Enabled, session!));
+                return;
             case GoodbyeMessage:
                 Dispatcher.InvokeAsync(() => OnPeerGoodbye(session!));
                 return;
@@ -1353,6 +1666,9 @@ public partial class MainWindow : Window, IPairingPrompt
             case CastStartMessage castStart:
                 Dispatcher.InvokeAsync(() => OnCastStartReceived(castStart, peerUuid, peerName, session!));
                 return;
+            case CastReadyMessage castReady:
+                Dispatcher.InvokeAsync(() => OnCastReadyReceived(castReady, peerUuid, session!));
+                return;
             case CastSettingsMessage castSettings:
                 Dispatcher.InvokeAsync(() => OnCastSettingsReceived(castSettings, session!));
                 return;
@@ -1360,8 +1676,12 @@ public partial class MainWindow : Window, IPairingPrompt
                 Dispatcher.InvokeAsync(() =>
                 {
                     if (ReferenceEquals(session, _meshSession))
+                    {
+                        if (_outboundCastId == castStop.CastId)
+                            StopOutboundCast(castStop.Reason);
                         EndCast(castStop.CastId, string.IsNullOrEmpty(castStop.Reason)
                             ? "The other device stopped the cast." : castStop.Reason);
+                    }
                 });
                 return;
             case ChatDeleteMessage delete:
@@ -1399,15 +1719,57 @@ public partial class MainWindow : Window, IPairingPrompt
 
     private void RefreshCastSection()
     {
-        var cast = _castSession;
-        var running = cast != null && cast.PeerUuid == _openPeerUuid;
-        if (!running)
+        var row = _deviceRows.FirstOrDefault(r => r.Uuid == _openPeerUuid);
+        var meshAvailable = row?.SupportsCast == true && row.SupportsJpeg && row.IsConnectedNow;
+        var choices = new[] { meshAvailable, false, false };
+        for (var i = 0; i < choices.Length; i++)
+            if (CastTechnologySelect.Items[i] is ComboBoxItem item)
+                item.Foreground = Brush(choices[i] ? "TextPrimary" : "TextSecondary");
+        if (CastTechnologySelect.SelectedIndex < 0)
         {
-            if (CastSection.Visibility == Visibility.Visible) SelectSection(Section.Chat);
+            CastTechnologySelect.SelectedIndex = 0;
             return;
         }
-        CastStateText.Text = $"{DeviceNameText.Text}'s screen is showing on this PC.";
-        CastControlsPanel.Render(cast!.Settings);
+        var selected = CastTechnologySelect.SelectedIndex;
+        if (selected is < 0 or > 2) return;
+        if (!choices[selected])
+        {
+            var name = selected == 0 ? "Mesh screen" : selected == 1 ? "Google Cast" : "Miracast";
+            CastStateText.Text = "This device does not support " + name + ".";
+            StartCastButton.Visibility = Visibility.Collapsed;
+            CastControlsPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var cast = _castSession;
+        var running = cast != null && cast.PeerUuid == _openPeerUuid;
+        CastControlsPanel.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        if (running)
+        {
+            CastStateText.Text = $"{DeviceNameText.Text}'s screen is showing on this PC.";
+            CastControlsPanel.Render(cast!.Settings);
+            StartCastButton.Visibility = Visibility.Visible;
+            StartCastButton.Content = "Stop casting";
+            return;
+        }
+        CastStateText.Text = _outboundCastId == null
+            ? $"This PC's screen can be shown on {DeviceNameText.Text}."
+            : $"This PC's screen is being sent to {DeviceNameText.Text}.";
+        StartCastButton.Visibility = Visibility.Visible;
+        StartCastButton.Content = _outboundCastId == null ? "Cast this screen" : "Stop casting";
+    }
+
+    private void CastTechnologySelect_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_popup != null) RefreshCastSection();
+    }
+
+    private void StartCastButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_castSession != null) { StopCastFromPc(); return; }
+        if (_outboundCastId != null) { StopOutboundCast("Stopped on this PC."); return; }
+        var row = _deviceRows.FirstOrDefault(r => r.Uuid == _openPeerUuid);
+        if (row?.SupportsCast == true && row.SupportsJpeg && row.IsConnectedNow)
+            StartOutboundCast(row);
     }
 
     private void StopCastFromPc()
@@ -1442,6 +1804,7 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         if (!ReferenceEquals(session, _meshSession) || peerUuid != _meshPeerUuid) return;
         if (string.IsNullOrWhiteSpace(message.CastId)) return;
+        if (_outboundCastId != null) StopOutboundCast("Another cast started.");
         if (_castSession?.CastId == message.CastId) return;
         EndCast(_castSession?.CastId, "Another cast started.");
 
@@ -1649,19 +2012,58 @@ public partial class MainWindow : Window, IPairingPrompt
     private void BindExplorer()
     {
         _localExplorer ??= new ExplorerEndpoint((packet, token) => _localExplorerStore.ExecuteAsync(packet, token));
-        var compatible = _openPeerUuid != null && _discovered.TryGetValue(_openPeerUuid, out var device) && device.SupportsSharedFolder;
+        var device = _openPeerUuid != null && _discovered.TryGetValue(_openPeerUuid, out var found) ? found : null;
+        var compatible = device?.SupportsSharedFolder == true;
+        if (compatible && device!.SupportsShareState) compatible = _sharing.Remote(_openPeerUuid!);
         if (_meshPeerUuid == _openPeerUuid && _explorerPeer != null)
         {
-            _explorerPeer.RemoteSupported |= compatible;
-            compatible = _explorerPeer.RemoteSupported;
+            _explorerPeer.RemoteSupported = compatible;
         }
-        var host = _openPeerUuid != null &&
-            (!_discovered.TryGetValue(_openPeerUuid, out var peer) ||
-             !peer.Platform.StartsWith("android", StringComparison.OrdinalIgnoreCase)) &&
-            SharedFolder.IsHost(_selfUuid, _openPeerUuid);
         var shared = compatible && _meshPeerUuid == _openPeerUuid && _meshSession?.State == MeshSessionState.Connected
-            ? (host ? _explorerPeer?.Local : _explorerPeer?.Remote) : null;
-        ExplorerSection.Bind(shared, _openPeerUuid ?? "", _meshPeerName ?? "Телефон", _drives);
+            ? _explorerPeer?.Remote : null;
+        var peerId = _openPeerUuid ?? "";
+        ExplorerSection.Bind(shared, peerId, device?.Name ?? PairedDeviceStore.Find(_pairedDevicesPath, peerId)?.Name
+            ?? _meshPeerName ?? "Device", _drives,
+            _sharing.Own(peerId), enabled => SetSharing(peerId, enabled));
+    }
+
+    private void SetSharing(string peerId, bool enabled)
+    {
+        if (!Guid.TryParse(peerId, out _)) return;
+        _sharing.SetOwn(peerId, enabled);
+        if (_meshPeerUuid == peerId && _meshSession?.State == MeshSessionState.Connected)
+        {
+            var root = SharedFolder.OpenLocalInDocuments(_selfName);
+            _explorerPeer?.Dispose();
+            var current = _meshSession;
+            _explorerPeer = new ExplorerPeer(new ExplorerStore(enabled ? new[] { root } : Array.Empty<string>()),
+                packet => current.SendAsync(new ExplorerMessage(packet)));
+            _driveRefresh.Start(peerId, _explorerPeer.Remote);
+            if (_shareStatePeers.Contains(peerId) ||
+                _discovered.TryGetValue(peerId, out var device) && device.SupportsShareState)
+                _ = current.SendAsync(new ShareStateMessage(enabled));
+        }
+        BindExplorer();
+    }
+
+    private async void OnShareStateReceived(string peerId, string peerName, bool enabled, MeshSession session)
+    {
+        if (!ReferenceEquals(session, _meshSession) || _meshPeerUuid != peerId) return;
+        var firstShareState = _shareStatePeers.Add(peerId);
+        if (firstShareState && (!_discovered.TryGetValue(peerId, out var advertised) ||
+            !advertised.SupportsShareState))
+            _ = session.SendAsync(new ShareStateMessage(_sharing.Own(peerId)));
+        _sharing.SetRemote(peerId, enabled, peerName);
+        if (ExplorerSection.Visibility == Visibility.Visible) BindExplorer();
+        try
+        {
+            if (enabled && _drives.LetterFor(peerId) == null)
+                await _drives.ConnectAsync(peerId, peerName);
+            else if (!enabled && _drives.LetterFor(peerId) != null)
+                await _drives.DisconnectAsync(peerId);
+        }
+        catch (Exception ex) { ShowToast("Network drive: " + ex.Message); }
+        if (ExplorerSection.Visibility == Visibility.Visible) BindExplorer();
     }
 
     private async void GetClipboard_Click(object sender, RoutedEventArgs e)

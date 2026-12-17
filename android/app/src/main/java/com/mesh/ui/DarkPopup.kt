@@ -56,6 +56,7 @@ object DarkPopup {
         anchor: View,
         items: List<String>,
         onDismiss: () -> Unit = {},
+        belowAnchor: Boolean = false,
         onSelected: (String) -> Unit
     ) {
         val context = anchor.context
@@ -89,7 +90,7 @@ object DarkPopup {
         // focusable = false: lets a tap elsewhere dismiss this popup (via isOutsideTouchable)
         // WITHOUT swallowing that same tap, so it still reaches whatever's underneath — see the
         // doc comment above.
-        val popup = PopupWindow(container, LinearLayout.LayoutParams.WRAP_CONTENT,
+        val popup = PopupWindow(container, itemWidth,
             LinearLayout.LayoutParams.WRAP_CONTENT, false)
         popup.isOutsideTouchable = true
         popup.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
@@ -112,7 +113,8 @@ object DarkPopup {
             }
         }
 
-        popup.showAtLocation(anchor.rootView, Gravity.CENTER, 0, 0)
+        if (belowAnchor) popup.showAsDropDown(anchor, anchor.width - itemWidth, 0)
+        else popup.showAtLocation(anchor.rootView, Gravity.CENTER, 0, 0)
     }
 
     /** Widest label in [ALL_LABELS] at the shared 15sp item text size, plus the halved horizontal

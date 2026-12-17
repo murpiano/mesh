@@ -1,0 +1,692 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;background:transparent;overflow:hidden}body{padding:3px 4px;box-sizing:border-box}.mp-signature-zone{width:100%}.mp-signature--loop{box-shadow:none!important}</style><script>window.open=function(url){window.location.href=url;return null;};</script></head><body><!-- murpiano signature: autonomous GIF-style loop; standalone HTML/CSS/SVG/JS.
+     The signature has a FIXED, fully opaque warm-stone background (#eae7df)
+     and dark-graphite text (#272925), regardless of the host app's theme.
+     The cat silhouette stays #000; the piano keys and idle-frame eye/omega
+     stay pure #fff. The animated eyes glow gold with the plaque.
+     A CSS/JS loop reproduces the 4.4 s GIF rhythm without loading a GIF. -->
+
+<style>
+  .mp-signature-zone {
+    display: inline-block;
+    width: min(600px, 100%);
+    container-type: inline-size;
+  }
+
+  .mp-signature {
+    box-sizing: border-box;
+    display: inline-flex;
+    position: relative;
+    z-index: 0;
+    overflow: hidden;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 1px 16px;
+    border: 1px solid color-mix(in srgb, currentColor 9%, transparent);
+    border-radius: 8px;
+    background: #eae7df;
+    color: #272925;
+    box-shadow: 0 2px 3px rgba(0, 0, 0, .08), 0 6px 15px rgba(0, 0, 0, .10);
+    font-family: Georgia, "Times New Roman", Times, serif;
+    font-size: 15px;
+    font-weight: 400;
+    letter-spacing: -.025em;
+    line-height: 1;
+    text-decoration: none;
+    white-space: nowrap;
+    vertical-align: middle;
+    -webkit-tap-highlight-color: transparent;
+    cursor: pointer;
+  }
+
+  /* Keep the same fixed palette even if the host styles links on hover,
+     focus or after visiting them. */
+  .mp-signature:is(:link, :visited, :hover, :focus, :active) {
+    background-color: #eae7df;
+    color: #272925;
+  }
+
+  .mp-signature__label { position: relative; z-index: 2; display: inline-block; color: #272925; }
+  .mp-signature__label strong { font-weight: 700; color: #272925; }
+  .mp-signature__name {
+    position: relative;
+    display: inline-block;
+    transform-origin: 7% 48%;
+    transform: rotate(0deg);
+    /* The angle is spring-driven in JS, including after pointerleave. */
+    will-change: transform;
+  }
+  .mp-signature__contact {
+    position: absolute;
+    right: 2px;
+    /* Scale the contact height with the Loop word's larger type. */
+    top: .2em;
+    width: 1px;
+    height: 1px;
+    pointer-events: none;
+  }
+
+  .mp-signature__mark {
+    position: relative;
+    z-index: 2;
+    display: block;
+    flex: 0 0 auto;
+    width: 36px;
+    height: 41px;
+    /* The cat silhouette and piano bed are always strictly black — not
+       theme-adjustable. Only the plaque background and the text color are. */
+    color: #000;
+    /* The reaching paw must be able to cross the gap above the name. */
+    overflow: visible;
+  }
+
+  .mp-signature__mark .mp-cat--idle,
+  .mp-signature__mark .mp-cat--hello {
+    transform-origin: 50% 50%;
+    transition: opacity 700ms cubic-bezier(.45, 0, .25, 1);
+  }
+
+  .mp-signature__mark .mp-cat--idle { opacity: 1; }
+  .mp-signature__mark .mp-cat--hello { opacity: 0; }
+  .mp-cat--piano-static { pointer-events: none; }
+  .mp-cat--piano-whites { fill: #fff; }
+  .mp-cat--paw {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease;
+  }
+  .mp-signature--paw-visible .mp-cat--paw { opacity: 1; }
+  .mp-cat--pads { opacity: 0; transition: opacity 100ms ease-out; }
+  .mp-signature--hunt .mp-cat--pads { opacity: 1; }
+  .mp-cat--lift-void { opacity: 0; transition: opacity 220ms ease; }
+  .mp-signature--paw-visible .mp-cat--lift-void { opacity: 1; }
+  .mp-cat--eyes { opacity: 0; transition: opacity 200ms ease; }
+  .mp-signature--eyes-on .mp-cat--eyes { opacity: 1; }
+
+  /* The GIF loop runs independently of hover and focus. */
+  /* The GIF's artwork is a 600 × 125 plaque inside a 700 × 220 canvas.
+     Container units preserve those proportions when embedded narrower. */
+  .mp-signature--loop {
+    width: 100%;
+    min-height: 20.83cqw;
+    padding: 0 7.5cqw;
+    gap: 3.75cqw;
+    border-radius: 3.7cqw;
+    font-size: 7cqw;
+    box-shadow: 0 1cqw 1.7cqw rgba(0, 0, 0, .08),
+                0 3cqw 7.5cqw rgba(0, 0, 0, .10);
+  }
+  .mp-signature--loop .mp-signature__mark {
+    width: 17cqw;
+    height: 19.3cqw;
+  }
+  .mp-signature--loop .mp-cat--idle,
+  .mp-signature--loop .mp-cat--hello {
+    transition-duration: 400ms;
+  }
+  .mp-signature--loop .mp-signature__glow {
+    border-radius: calc(3.7cqw + 1px);
+    box-shadow: inset 0 0 2.8cqw .7cqw rgba(216, 178, 92, .5);
+  }
+
+  .mp-signature__glow {
+    position: absolute;
+    inset: -1px;
+    border-radius: 9px;
+    box-shadow: inset 0 0 10px 2.5px rgba(216, 178, 92, .5);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  .mp-signature--awake .mp-cat--idle { opacity: 0; }
+
+  .mp-signature--awake .mp-cat--hello { opacity: 1; }
+
+  .mp-signature--hunt .mp-eye-l,
+  .mp-signature--hunt .mp-eye-r { fill: #ff6257; }
+
+  .mp-signature:focus-visible {
+    outline: 2px solid #272925;
+    outline-offset: 4px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mp-signature,
+    .mp-signature__mark .mp-cat--idle,
+    .mp-signature__mark .mp-cat--hello,
+    .mp-signature__name,
+    .mp-cat--paw,
+    .mp-cat--pads,
+    .mp-cat--lift-void,
+    .mp-cat--eyes,
+    .mp-eye-track-l,
+    .mp-eye-track-r { transition: none; }
+  }
+</style>
+
+<!-- Replace href with the desired portfolio URL if necessary. -->
+<span class="mp-signature-zone">
+<span class="mp-signature mp-signature--loop"
+   role="link"
+   tabindex="0"
+   data-href="https://github.com/murpiano"
+   aria-keyshortcuts="Space"
+   aria-label="Authored by murpiano — GitHub profile">
+  <span class="mp-signature__glow" aria-hidden="true"></span>
+  <span class="mp-signature__label">Authored by <span class="mp-signature__name"><strong>murpiano</strong><span class="mp-signature__contact" aria-hidden="true"></span></span></span>
+  <svg class="mp-signature__mark" viewBox="0 0 240 275"
+       xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <!-- Keep the tail behind the exact same piano-key cutouts as the idle cat. -->
+    <defs>
+      <mask id="mp-signature-loop-tail-clearance" maskUnits="userSpaceOnUse"
+            x="-300" y="-300" width="540" height="575">
+        <rect x="-300" y="-300" width="540" height="575" fill="white"/>
+        <path fill="black" d="
+          M158.9,267.8 C159.4,267.6 160.0,267.2 160.2,267.0 C161.3,265.9 161.3,266.2 161.3,242.9 L161.3,221.4 L159.9,221.4 C159.2,221.3 158.2,221.2 157.7,221.1 C156.7,220.8 155.7,219.8 155.4,218.6 C155.2,217.9 155.1,209.2 155.1,186.7 L155.1,155.7 L153.5,155.0 C151.4,154.2 147.9,153.0 147.0,152.9 L146.3,152.7 L146.3,159.3 C146.3,163.0 146.4,177.8 146.6,192.2 L146.8,218.5 L146.3,219.5 C145.7,220.7 144.8,221.2 143.2,221.3 C142.5,221.3 141.3,221.3 140.4,221.3 L139.0,221.4 L139.0,243.3 C139.1,264.3 139.1,265.3 139.4,266.0 C139.7,266.5 140.1,267.0 140.5,267.3 C141.7,268.2 142.5,268.2 150.5,268.2 C157.3,268.1 158.2,268.1 158.9,267.8Z
+          M106.5,267.4 C107.0,267.1 107.5,266.5 107.7,266.1 C108.1,265.3 108.1,264.5 108.1,243.3 L108.1,221.3 L105.1,221.2 C102.6,221.2 102.0,221.1 101.4,220.8 C100.6,220.3 100.0,219.6 99.8,218.6 C99.7,218.1 99.6,205.6 99.6,189.2 C99.6,173.4 99.6,160.5 99.5,160.5 C99.3,160.5 96.4,162.6 94.8,163.8 C92.6,165.6 89.5,168.7 88.1,170.6 C87.2,171.7 86.8,172.5 86.5,173.7 C86.1,175.2 86.1,175.2 86.1,220.5 L86.2,265.7 L86.8,266.5 C88.0,268.0 88.0,268.0 97.4,268.0 L105.7,267.9 L106.5,267.4Z
+          M133.0,267.4 C134.7,266.2 134.6,268.3 134.6,243.4 L134.6,221.2 L132.2,221.2 C129.0,221.1 128.2,220.6 127.7,218.5 C127.5,217.8 127.5,207.1 127.5,184.3 L127.5,151.1 L126.7,151.2 C126.3,151.3 124.5,151.5 122.8,151.7 C121.1,152.0 119.4,152.2 119.1,152.3 L118.6,152.5 L118.6,167.8 C118.6,176.3 118.6,191.2 118.7,201.1 C118.7,218.7 118.7,219.0 118.3,219.7 C117.7,220.8 117.0,221.1 114.7,221.2 L112.6,221.3 L112.6,243.0 C112.5,258.3 112.6,264.9 112.7,265.4 C113.0,266.4 114.0,267.5 115.0,267.8 C115.5,267.9 118.4,268.0 123.9,268.0 L132.1,267.9 L133.0,267.4Z
+          M185.1,267.8 C185.5,267.7 186.2,267.4 186.5,267.1 C187.8,266.0 187.7,268.9 187.7,220.9 C187.7,182.7 187.7,177.3 187.4,176.2 C186.5,172.6 181.6,165.7 177.8,162.6 C176.5,161.5 174.8,160.3 174.5,160.3 C174.5,160.3 174.4,173.5 174.4,189.5 C174.4,220.7 174.5,219.5 173.5,220.4 C172.5,221.2 171.7,221.4 168.5,221.3 L165.5,221.3 L165.4,242.7 C165.4,257.7 165.4,264.4 165.6,265.1 C165.9,266.3 166.5,267.1 167.8,267.7 C168.5,268.0 169.2,268.0 176.5,268.0 C181.3,268.0 184.7,268.0 185.1,267.8Z
+        "/>
+      </mask>
+      <!-- Lift the OUTER foreleg (viewer-left), while the inner leg next to
+           the piano remains planted. The piano cutouts begin at x=86. -->
+      <mask id="mp-signature-loop-moving-foreleg" maskUnits="userSpaceOnUse"
+            x="0" y="0" width="240" height="275">
+        <rect x="0" y="0" width="240" height="275" fill="white"/>
+        <path class="mp-cat--lift-void" fill="black" d="
+          M-12 146
+          C12 158 36 187 48 213
+          C59 236 66 256 70 275
+          L23 275
+          C19 244 0 212 -12 184 Z"/>
+      </mask>
+    </defs>
+    <!-- Frame 1: idle silhouette, traced from logo/icon-mark/murpiano-icon-mark.png. -->
+    <g class="mp-cat--idle" fill="currentColor" fill-rule="evenodd">
+      <path id="mp-signature-idle-shape" d="M22.3,274.3 C21.8,273.8 21.6,272.7 21.6,270.3 C21.6,267.9 21.9,266.9 23.0,264.4 C24.8,260.3 29.2,256.1 33.7,253.8 C35.8,252.8 37.7,252.2 39.7,251.8 C40.9,251.6 41.2,251.5 41.8,250.8 C43.2,249.3 44.6,245.1 45.5,239.7 C46.1,236.3 46.3,227.1 45.9,223.0 C44.6,208.0 39.5,194.7 28.6,177.8 C27.9,176.8 25.8,173.5 23.8,170.5 C21.8,167.4 19.6,163.9 18.9,162.7 C16.2,158.2 11.7,150.2 10.4,147.4 C10.0,146.6 9.1,144.8 8.5,143.4 C5.3,136.7 2.5,128.0 1.4,120.8 C0.5,115.7 0.4,113.0 0.5,106.9 C0.5,102.2 0.6,100.6 1.1,97.5 C3.6,80.3 8.0,65.1 15.4,47.9 C17.1,43.9 20.7,36.5 22.5,33.2 C24.5,29.5 27.1,25.0 28.7,22.5 C32.9,15.7 40.4,5.3 43.5,1.9 C44.3,1.1 44.9,0.3 44.9,0.2 C44.9,0.1 45.0,0.0 45.1,0.0 C45.2,0.0 45.3,0.2 45.3,0.4 C45.3,0.6 45.9,2.4 46.5,4.3 C48.0,8.5 50.7,16.9 51.8,20.9 L52.5,23.7 L54.3,23.8 C66.8,24.8 73.5,27.0 79.9,32.2 C83.2,34.9 84.9,37.3 86.8,42.2 C88.7,47.2 91.0,49.8 95.8,52.2 C98.2,53.4 99.1,54.2 100.1,56.2 C101.3,58.8 101.3,60.8 100.1,63.9 C97.7,70.0 92.7,73.8 84.6,75.9 C79.5,77.1 77.4,78.0 75.2,79.6 C72.1,82.0 70.5,86.2 71.1,90.4 C72.3,98.4 77.7,104.7 87.3,109.3 C93.7,112.4 100.4,113.9 115.2,115.8 C124.8,117.0 130.7,117.9 136.8,119.2 C150.6,122.1 163.7,127.9 174.1,135.6 C180.3,140.3 188.0,148.1 192.4,154.3 C200.6,165.7 205.5,179.2 207.0,195.0 C207.4,198.9 207.4,209.5 206.9,212.8 C206.8,214.3 206.6,215.5 206.7,215.6 C206.8,215.7 208.6,212.3 209.6,210.1 C210.8,207.4 212.6,202.0 213.2,199.3 C216.4,186.0 214.6,171.2 208.3,159.4 C205.5,153.9 202.5,149.7 197.2,143.2 C194.6,140.1 186.1,131.8 180.7,127.1 C161.3,110.2 156.1,105.2 149.6,96.6 C143.0,88.1 138.4,78.9 135.9,69.2 C134.3,63.0 133.6,56.1 134.0,50.8 C134.5,45.2 135.5,41.3 137.9,36.3 C140.2,31.7 142.9,28.0 146.7,24.3 C153.6,17.7 161.6,13.8 170.8,12.6 C184.1,10.9 198.5,16.9 206.6,27.7 C209.2,31.2 211.1,34.5 212.6,38.2 C215.8,46.3 216.4,55.4 214.1,63.8 C212.2,70.5 209.0,75.6 203.2,80.8 C197.5,86.0 191.0,89.4 183.9,90.9 C181.3,91.5 176.5,91.7 173.2,91.3 C171.8,91.2 170.6,91.1 170.6,91.2 C170.4,91.4 175.2,96.5 178.0,99.3 C181.7,102.7 184.5,105.1 189.8,109.3 C204.0,120.6 206.2,122.5 211.8,128.1 C217.3,133.5 220.7,137.6 224.8,143.7 C232.6,155.4 237.3,167.7 239.3,182.0 C239.8,185.6 239.8,199.0 239.3,203.8 C238.2,214.3 235.6,224.3 232.1,232.1 C225.8,245.8 215.5,258.3 204.1,265.9 C199.1,269.2 192.0,272.3 186.2,273.5 C182.9,274.2 178.0,274.3 153.3,274.4 C142.7,274.4 116.7,274.4 95.7,274.5 L57.5,274.6 L58.5,273.9 C63.5,270.1 67.2,265.0 69.8,258.4 C73.3,249.3 74.3,239.6 73.4,223.0 C72.9,214.5 72.8,205.6 73.2,202.3 C73.7,197.5 75.2,190.7 76.8,186.6 C77.7,184.1 80.0,179.3 81.1,177.6 C83.9,173.0 84.9,171.7 87.3,169.0 C90.6,165.4 94.5,162.1 98.3,159.6 C106.2,154.5 112.7,151.9 120.9,150.5 C125.6,149.7 127.2,149.6 132.4,149.6 C140.8,149.6 144.4,150.3 154.1,153.8 C155.1,154.1 155.9,154.3 155.9,154.3 C156.0,154.2 153.8,152.6 152.3,151.7 C150.4,150.6 146.7,149.1 144.2,148.3 C131.3,144.3 117.6,144.8 105.3,149.7 C95.9,153.4 85.1,161.1 79.8,167.7 C79.2,168.5 78.5,169.3 78.4,169.4 C76.1,172.3 73.1,177.2 71.4,181.2 C69.4,185.9 67.8,191.6 66.9,198.0 C66.3,201.7 66.4,215.9 66.9,223.0 C67.4,228.8 67.4,238.0 67.0,241.6 C66.1,250.3 64.1,257.0 60.6,262.9 C57.2,268.6 52.9,272.3 47.7,274.1 L46.1,274.6 L34.4,274.6 C24.0,274.6 22.5,274.6 22.3,274.3ZM158.9,267.8 C159.4,267.6 160.0,267.2 160.2,267.0 C161.3,265.9 161.3,266.2 161.3,242.9 L161.3,221.4 L159.9,221.4 C159.2,221.3 158.2,221.2 157.7,221.1 C156.7,220.8 155.7,219.8 155.4,218.6 C155.2,217.9 155.1,209.2 155.1,186.7 L155.1,155.7 L153.5,155.0 C151.4,154.2 147.9,153.0 147.0,152.9 L146.3,152.7 L146.3,159.3 C146.3,163.0 146.4,177.8 146.6,192.2 L146.8,218.5 L146.3,219.5 C145.7,220.7 144.8,221.2 143.2,221.3 C142.5,221.3 141.3,221.3 140.4,221.3 L139.0,221.4 L139.0,243.3 C139.1,264.3 139.1,265.3 139.4,266.0 C139.7,266.5 140.1,267.0 140.5,267.3 C141.7,268.2 142.5,268.2 150.5,268.2 C157.3,268.1 158.2,268.1 158.9,267.8ZM106.5,267.4 C107.0,267.1 107.5,266.5 107.7,266.1 C108.1,265.3 108.1,264.5 108.1,243.3 L108.1,221.3 L105.1,221.2 C102.6,221.2 102.0,221.1 101.4,220.8 C100.6,220.3 100.0,219.6 99.8,218.6 C99.7,218.1 99.6,205.6 99.6,189.2 C99.6,173.4 99.6,160.5 99.5,160.5 C99.3,160.5 96.4,162.6 94.8,163.8 C92.6,165.6 89.5,168.7 88.1,170.6 C87.2,171.7 86.8,172.5 86.5,173.7 C86.1,175.2 86.1,175.2 86.1,220.5 L86.2,265.7 L86.8,266.5 C88.0,268.0 88.0,268.0 97.4,268.0 L105.7,267.9 L106.5,267.4ZM133.0,267.4 C134.7,266.2 134.6,268.3 134.6,243.4 L134.6,221.2 L132.2,221.2 C129.0,221.1 128.2,220.6 127.7,218.5 C127.5,217.8 127.5,207.1 127.5,184.3 L127.5,151.1 L126.7,151.2 C126.3,151.3 124.5,151.5 122.8,151.7 C121.1,152.0 119.4,152.2 119.1,152.3 L118.6,152.5 L118.6,167.8 C118.6,176.3 118.6,191.2 118.7,201.1 C118.7,218.7 118.7,219.0 118.3,219.7 C117.7,220.8 117.0,221.1 114.7,221.2 L112.6,221.3 L112.6,243.0 C112.5,258.3 112.6,264.9 112.7,265.4 C113.0,266.4 114.0,267.5 115.0,267.8 C115.5,267.9 118.4,268.0 123.9,268.0 L132.1,267.9 L133.0,267.4ZM185.1,267.8 C185.5,267.7 186.2,267.4 186.5,267.1 C187.8,266.0 187.7,268.9 187.7,220.9 C187.7,182.7 187.7,177.3 187.4,176.2 C186.5,172.6 181.6,165.7 177.8,162.6 C176.5,161.5 174.8,160.3 174.5,160.3 C174.5,160.3 174.4,173.5 174.4,189.5 C174.4,220.7 174.5,219.5 173.5,220.4 C172.5,221.2 171.7,221.4 168.5,221.3 L165.5,221.3 L165.4,242.7 C165.4,257.7 165.4,264.4 165.6,265.1 C165.9,266.3 166.5,267.1 167.8,267.7 C168.5,268.0 169.2,268.0 176.5,268.0 C181.3,268.0 184.7,268.0 185.1,267.8ZM172.6,65.0 L172.5,59.7 L171.3,59.1 C169.4,58.2 167.1,55.9 166.2,53.8 C165.0,51.5 164.5,49.4 164.5,47.1 C164.5,43.3 165.5,40.8 168.0,38.3 C170.2,36.1 172.4,35.2 175.7,35.2 C179.1,35.2 181.6,36.2 184.0,38.6 C185.6,40.2 186.7,42.2 187.2,44.2 C187.5,45.7 187.5,49.4 187.1,50.8 C186.3,54.2 183.5,58.0 180.7,59.4 L179.9,59.8 L180.0,62.0 C180.1,63.2 180.2,65.5 180.2,67.2 L180.2,70.2 L187.8,70.2 L195.4,70.1 L195.4,67.7 L195.4,65.2 L190.4,65.2 L185.4,65.2 L185.3,63.7 L185.3,62.1 L186.3,61.6 C187.1,61.3 188.1,60.5 189.3,59.3 C190.8,57.8 191.3,57.1 192.1,55.5 C196.2,47.6 193.6,37.8 186.1,33.0 C180.6,29.5 173.8,29.0 167.8,31.8 C162.7,34.1 159.0,38.4 157.9,43.2 C157.5,44.8 157.4,48.5 157.8,50.3 C158.8,55.0 162.1,59.5 166.1,61.6 L167.0,62.1 L167.0,63.6 L167.0,65.1 L163.4,65.2 C161.4,65.2 159.1,65.2 158.3,65.2 L156.8,65.2 L156.8,67.7 L156.8,70.2 L164.7,70.2 L172.6,70.2 L172.6,65.0ZM77.7,53.7 C79.1,53.4 81.4,52.4 81.4,52.2 C81.4,51.9 80.2,49.9 79.3,48.5 C76.0,43.6 71.5,42.7 66.0,45.8 C65.1,46.3 64.4,46.8 64.4,47.0 C64.4,47.4 66.7,50.4 67.9,51.5 C69.1,52.6 71.4,53.8 73.0,54.0 C74.3,54.3 76.2,54.1 77.7,53.7ZM67.2,23.8 C64.9,23.2 60.5,22.5 57.1,22.3 C55.6,22.2 54.3,22.1 54.2,22.1 C54.2,22.0 54.0,21.3 53.7,20.4 L53.2,18.9 L56.3,14.5 C63.1,4.7 65.0,2.0 65.2,2.0 C65.4,2.0 66.9,8.2 67.9,12.7 C68.5,15.6 69.7,23.0 69.7,23.9 C69.7,24.5 69.5,24.5 67.2,23.8Z"/>
+      <!-- Exact original eye and omega contours, now opaque white rather
+           than transparent holes that would inherit the plaque background. -->
+      <path class="mp-cat--idle-whites" fill="#fff" fill-rule="nonzero" d="
+        M172.6,65.0 L172.5,59.7 L171.3,59.1 C169.4,58.2 167.1,55.9 166.2,53.8 C165.0,51.5 164.5,49.4 164.5,47.1 C164.5,43.3 165.5,40.8 168.0,38.3 C170.2,36.1 172.4,35.2 175.7,35.2 C179.1,35.2 181.6,36.2 184.0,38.6 C185.6,40.2 186.7,42.2 187.2,44.2 C187.5,45.7 187.5,49.4 187.1,50.8 C186.3,54.2 183.5,58.0 180.7,59.4 L179.9,59.8 L180.0,62.0 C180.1,63.2 180.2,65.5 180.2,67.2 L180.2,70.2 L187.8,70.2 L195.4,70.1 L195.4,67.7 L195.4,65.2 L190.4,65.2 L185.4,65.2 L185.3,63.7 L185.3,62.1 L186.3,61.6 C187.1,61.3 188.1,60.5 189.3,59.3 C190.8,57.8 191.3,57.1 192.1,55.5 C196.2,47.6 193.6,37.8 186.1,33.0 C180.6,29.5 173.8,29.0 167.8,31.8 C162.7,34.1 159.0,38.4 157.9,43.2 C157.5,44.8 157.4,48.5 157.8,50.3 C158.8,55.0 162.1,59.5 166.1,61.6 L167.0,62.1 L167.0,63.6 L167.0,65.1 L163.4,65.2 C161.4,65.2 159.1,65.2 158.3,65.2 L156.8,65.2 L156.8,67.7 L156.8,70.2 L164.7,70.2 L172.6,70.2 L172.6,65.0Z
+        M77.7,53.7 C79.1,53.4 81.4,52.4 81.4,52.2 C81.4,51.9 80.2,49.9 79.3,48.5 C76.0,43.6 71.5,42.7 66.0,45.8 C65.1,46.3 64.4,46.8 64.4,47.0 C64.4,47.4 66.7,50.4 67.9,51.5 C69.1,52.6 71.4,53.8 73.0,54.0 C74.3,54.3 76.2,54.1 77.7,53.7Z
+      "/>
+    </g>
+
+    <!-- Frame 2: front-facing hover cat, both eyes and piano-key openings are cutouts. -->
+    <g class="mp-cat--hello" fill="currentColor">
+      <path class="mp-cat--body" fill-rule="evenodd" mask="url(#mp-signature-loop-moving-foreleg)" d="
+        M33 75
+        C12 86 0 113 0 150
+        C0 183 16 211 31 236
+        C43 255 47 267 43 274
+        L185 274
+        C197 250 203 227 199 205
+        C193 163 155 128 116 120
+        C97 116 85 109 79 91
+        C68 82 49 75 33 75 Z
+        M158.9,267.8 C159.4,267.6 160.0,267.2 160.2,267.0 C161.3,265.9 161.3,266.2 161.3,242.9 L161.3,221.4 L159.9,221.4 C159.2,221.3 158.2,221.2 157.7,221.1 C156.7,220.8 155.7,219.8 155.4,218.6 C155.2,217.9 155.1,209.2 155.1,186.7 L155.1,155.7 L153.5,155.0 C151.4,154.2 147.9,153.0 147.0,152.9 L146.3,152.7 L146.3,159.3 C146.3,163.0 146.4,177.8 146.6,192.2 L146.8,218.5 L146.3,219.5 C145.7,220.7 144.8,221.2 143.2,221.3 C142.5,221.3 141.3,221.3 140.4,221.3 L139.0,221.4 L139.0,243.3 C139.1,264.3 139.1,265.3 139.4,266.0 C139.7,266.5 140.1,267.0 140.5,267.3 C141.7,268.2 142.5,268.2 150.5,268.2 C157.3,268.1 158.2,268.1 158.9,267.8Z
+        M106.5,267.4 C107.0,267.1 107.5,266.5 107.7,266.1 C108.1,265.3 108.1,264.5 108.1,243.3 L108.1,221.3 L105.1,221.2 C102.6,221.2 102.0,221.1 101.4,220.8 C100.6,220.3 100.0,219.6 99.8,218.6 C99.7,218.1 99.6,205.6 99.6,189.2 C99.6,173.4 99.6,160.5 99.5,160.5 C99.3,160.5 96.4,162.6 94.8,163.8 C92.6,165.6 89.5,168.7 88.1,170.6 C87.2,171.7 86.8,172.5 86.5,173.7 C86.1,175.2 86.1,175.2 86.1,220.5 L86.2,265.7 L86.8,266.5 C88.0,268.0 88.0,268.0 97.4,268.0 L105.7,267.9 L106.5,267.4Z
+        M133.0,267.4 C134.7,266.2 134.6,268.3 134.6,243.4 L134.6,221.2 L132.2,221.2 C129.0,221.1 128.2,220.6 127.7,218.5 C127.5,217.8 127.5,207.1 127.5,184.3 L127.5,151.1 L126.7,151.2 C126.3,151.3 124.5,151.5 122.8,151.7 C121.1,152.0 119.4,152.2 119.1,152.3 L118.6,152.5 L118.6,167.8 C118.6,176.3 118.6,191.2 118.7,201.1 C118.7,218.7 118.7,219.0 118.3,219.7 C117.7,220.8 117.0,221.1 114.7,221.2 L112.6,221.3 L112.6,243.0 C112.5,258.3 112.6,264.9 112.7,265.4 C113.0,266.4 114.0,267.5 115.0,267.8 C115.5,267.9 118.4,268.0 123.9,268.0 L132.1,267.9 L133.0,267.4Z
+        M185.1,267.8 C185.5,267.7 186.2,267.4 186.5,267.1 C187.8,266.0 187.7,268.9 187.7,220.9 C187.7,182.7 187.7,177.3 187.4,176.2 C186.5,172.6 181.6,165.7 177.8,162.6 C176.5,161.5 174.8,160.3 174.5,160.3 C174.5,160.3 174.4,173.5 174.4,189.5 C174.4,220.7 174.5,219.5 173.5,220.4 C172.5,221.2 171.7,221.4 168.5,221.3 L165.5,221.3 L165.4,242.7 C165.4,257.7 165.4,264.4 165.6,265.1 C165.9,266.3 166.5,267.1 167.8,267.7 C168.5,268.0 169.2,268.0 176.5,268.0 C181.3,268.0 184.7,268.0 185.1,267.8Z"/>
+      <path mask="url(#mp-signature-loop-tail-clearance)" d="
+        M177 164
+        C198 161 218 182 229 205
+        C240 231 238 258 223 270
+        C212 277 201 270 204 259
+        C213 251 220 242 220 230
+        C220 206 206 188 184 181 Z"/>
+      <path d="
+        M17 31 L29 3 L44 23
+        Q54 18 66 23 L79 3 L91 32
+        C100 43 101 67 93 80
+        C86 95 73 101 54 102
+        C35 102 21 96 14 83
+        C6 67 7 44 17 31 Z"/>
+    </g>
+    <!-- Opaque, permanent piano: a solid black bed followed by the EXACT
+         four original ivory key cutouts. It covers every crossfading pixel
+         below it, including the antialiased edges and the bottom baseline. -->
+    <g class="mp-cat--piano-static" pointer-events="none">
+      <path fill="currentColor" d="
+        M78 179 C93 157 111 146 131 144
+        C158 143 180 160 189 181
+        C193 209 192 244 186 274
+        L84 274 C79 247 77 207 78 179 Z"/>
+      <path class="mp-cat--piano-whites" fill="#fff" d="
+        M158.9,267.8 C159.4,267.6 160.0,267.2 160.2,267.0 C161.3,265.9 161.3,266.2 161.3,242.9 L161.3,221.4 L159.9,221.4 C159.2,221.3 158.2,221.2 157.7,221.1 C156.7,220.8 155.7,219.8 155.4,218.6 C155.2,217.9 155.1,209.2 155.1,186.7 L155.1,155.7 L153.5,155.0 C151.4,154.2 147.9,153.0 147.0,152.9 L146.3,152.7 L146.3,159.3 C146.3,163.0 146.4,177.8 146.6,192.2 L146.8,218.5 L146.3,219.5 C145.7,220.7 144.8,221.2 143.2,221.3 C142.5,221.3 141.3,221.3 140.4,221.3 L139.0,221.4 L139.0,243.3 C139.1,264.3 139.1,265.3 139.4,266.0 C139.7,266.5 140.1,267.0 140.5,267.3 C141.7,268.2 142.5,268.2 150.5,268.2 C157.3,268.1 158.2,268.1 158.9,267.8Z
+        M106.5,267.4 C107.0,267.1 107.5,266.5 107.7,266.1 C108.1,265.3 108.1,264.5 108.1,243.3 L108.1,221.3 L105.1,221.2 C102.6,221.2 102.0,221.1 101.4,220.8 C100.6,220.3 100.0,219.6 99.8,218.6 C99.7,218.1 99.6,205.6 99.6,189.2 C99.6,173.4 99.6,160.5 99.5,160.5 C99.3,160.5 96.4,162.6 94.8,163.8 C92.6,165.6 89.5,168.7 88.1,170.6 C87.2,171.7 86.8,172.5 86.5,173.7 C86.1,175.2 86.1,175.2 86.1,220.5 L86.2,265.7 L86.8,266.5 C88.0,268.0 88.0,268.0 97.4,268.0 L105.7,267.9 L106.5,267.4Z
+        M133.0,267.4 C134.7,266.2 134.6,268.3 134.6,243.4 L134.6,221.2 L132.2,221.2 C129.0,221.1 128.2,220.6 127.7,218.5 C127.5,217.8 127.5,207.1 127.5,184.3 L127.5,151.1 L126.7,151.2 C126.3,151.3 124.5,151.5 122.8,151.7 C121.1,152.0 119.4,152.2 119.1,152.3 L118.6,152.5 L118.6,167.8 C118.6,176.3 118.6,191.2 118.7,201.1 C118.7,218.7 118.7,219.0 118.3,219.7 C117.7,220.8 117.0,221.1 114.7,221.2 L112.6,221.3 L112.6,243.0 C112.5,258.3 112.6,264.9 112.7,265.4 C113.0,266.4 114.0,267.5 115.0,267.8 C115.5,267.9 118.4,268.0 123.9,268.0 L132.1,267.9 L133.0,267.4Z
+        M185.1,267.8 C185.5,267.7 186.2,267.4 186.5,267.1 C187.8,266.0 187.7,268.9 187.7,220.9 C187.7,182.7 187.7,177.3 187.4,176.2 C186.5,172.6 181.6,165.7 177.8,162.6 C176.5,161.5 174.8,160.3 174.5,160.3 C174.5,160.3 174.4,173.5 174.4,189.5 C174.4,220.7 174.5,219.5 173.5,220.4 C172.5,221.2 171.7,221.4 168.5,221.3 L165.5,221.3 L165.4,242.7 C165.4,257.7 165.4,264.4 165.6,265.1 C165.9,266.3 166.5,267.1 167.8,267.7 C168.5,268.0 169.2,268.0 176.5,268.0 C181.3,268.0 184.7,268.0 185.1,267.8Z
+      "/>
+    </g>
+      <g class="mp-cat--eyes">
+        <g class="mp-eye-track-l">
+          <rect class="mp-eye-l" x="38" y="56" width="2" height="2"
+                rx="1.6" fill="#fff"/>
+        </g>
+        <g class="mp-eye-track-r">
+          <rect class="mp-eye-r" x="66" y="56" width="2" height="2"
+                rx="1.6" fill="#fff"/>
+        </g>
+      </g>
+      <!-- The OUTER foreleg moves; the piano-side leg keeps supporting the
+           cat. Draw the moving limb LAST, above the body, tail, and keys. -->
+      <g class="mp-cat--paw" fill="currentColor" pointer-events="none">
+        <path class="mp-cat--foreleg-silhouette" d="
+          M20 132 C12 127 -28 112 -52 115
+          Q-66 119 -68 127 Q-62 138 -50 139
+          C-31 143 -7 157 8 163
+          C24 171 38 178 48 181
+          C40 153 29 139 20 132 Z"/>
+        <ellipse class="mp-cat--shoulder-round" cx="0" cy="0" rx="43" ry="27"/>
+        <!-- Rounded joint prevents a pinched connection at sharp bends. -->
+        <circle class="mp-cat--elbow-joint" cx="28" cy="145" r="15"/>
+        <g class="mp-cat--paw-head">
+          <ellipse cx="-8" cy="0" rx="22" ry="16"/>
+          <g class="mp-cat--pads" fill="#fffdf7" stroke="currentColor" stroke-width=".65">
+            <path d="M-17 -1 C-17 -7 -13 -10 -9 -9 C-6 -9 -3 -6 -2 -2
+                     C-1 2 -5 5 -9 6 C-14 7 -17 4 -17 -1 Z"/>
+            <ellipse cx="-3.0" cy="-9.4" rx="3.5" ry="3.2"/>
+            <ellipse cx="2.1" cy="-4.7" rx="3.1" ry="3.5"/>
+            <ellipse cx="2.1" cy="2.9" rx="3.0" ry="3.3"/>
+            <ellipse cx="-2.5" cy="8.1" rx="3.0" ry="2.9"/>
+          </g>
+        </g>
+      </g>
+  </svg>
+</span>
+</span>
+
+<script>
+  (function () {
+    // Match the source GIF's 88 frames at 20 fps: one seamless 4.4 s loop.
+    const PERIOD = 4400;
+    const APPEAR_DELAY = 1000;
+    const EYE_DELAY = 200;
+    const EYE_FADE_MS = 1400;
+    const PAW_SHOW_DELAY = 400;
+    const PAW_RISE_DELAY = 450;
+    const PAW_RISE_MS = 800;
+    const NAME_DELAY = 1200;
+    const NAME_FADE_MS = 400;
+    const ENTRANCE_MS = NAME_DELAY + NAME_FADE_MS;
+    const SWAT_PERIOD = 450;
+    const HOLD_MS = 650;
+    const SWAT_SIZES = [9, 15, 22];
+    const SHOULDER = { x: 28, y: 145 };
+    const TUCKED = { x: 28, y: 193 };
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    document.querySelectorAll('.mp-signature--loop').forEach(function (sig) {
+      const svg = sig.querySelector('.mp-signature__mark');
+      const foreleg = svg.querySelector('.mp-cat--foreleg-silhouette');
+      const pawHead = svg.querySelector('.mp-cat--paw-head');
+      const elbowJoint = svg.querySelector('.mp-cat--elbow-joint');
+      const shoulderRound = svg.querySelector('.mp-cat--shoulder-round');
+      const name = sig.querySelector('.mp-signature__name');
+      const contact = sig.querySelector('.mp-signature__contact');
+      const glowEl = sig.querySelector('.mp-signature__glow');
+      const eyes = [
+        { el: svg.querySelector('.mp-eye-l'), x0: 38, y0: 56, x1: 35.5, y1: 53.5 },
+        { el: svg.querySelector('.mp-eye-r'), x0: 66, y0: 56, x1: 63.5, y1: 53.5 }
+      ];
+      let started = performance.now();
+      let frameId = 0;
+      let paused = false;
+      let pausePhase = 0;
+      let tapping = false;
+      let attackStarted = 0;
+      let attackPhase = 0;
+      let attackHit = null;
+      let nameAngle = 0;
+      let releaseVelocity = 0;
+      let releaseLast = 0;
+      let entered = false;
+      let entrancePending = false;
+      let entranceTimers = [];
+      let observer = null;
+      let wakeStarted = 0;
+
+      function clearEntrance() {
+        entranceTimers.forEach(window.clearTimeout);
+        entranceTimers = [];
+        entrancePending = false;
+        if (!entered && !tapping) {
+          if (frameId) cancelAnimationFrame(frameId);
+          frameId = 0;
+          wakeStarted = 0;
+          sig.classList.remove('mp-signature--awake', 'mp-signature--eyes-on', 'mp-signature--paw-visible');
+          name.style.transform = '';
+          glowEl.style.opacity = '';
+        }
+      }
+
+      function mix(a, b, t) { return a + (b - a) * t; }
+      function mixPoint(a, b, t) {
+        return { x: mix(a.x, b.x, t), y: mix(a.y, b.y, t) };
+      }
+      function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
+      function smoothstep(t) { return t * t * (3 - 2 * t); }
+      function progress(elapsed, delay, duration) {
+        return Math.min(1, Math.max(0, (elapsed - delay) / duration));
+      }
+      function toSvg(clientX, clientY) {
+        const rect = svg.getBoundingClientRect();
+        if (!rect.width || !rect.height) return null;
+        return {
+          x: (clientX - rect.left) * 240 / rect.width,
+          y: (clientY - rect.top) * 275 / rect.height
+        };
+      }
+      function nameContact() {
+        const rect = contact.getBoundingClientRect();
+        return toSvg(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      }
+
+      function renderPaw(x, y, rotation) {
+        // A two-joint, width-preserving limb: fixed shoulder -> bent elbow ->
+        // wrist -> rounded paw. It stays welded to the body for EVERY angle.
+        // Only the viewer-left leg moves; the inner piano-side leg is static.
+        const dx = x - SHOULDER.x;
+        const dy = y - SHOULDER.y;
+        const distance = Math.hypot(dx, dy) || 1;
+        const ux = Math.hypot(dx, dy) < .001 ? -1 : dx / distance;
+        const uy = Math.hypot(dx, dy) < .001 ? 0 : dy / distance;
+        // A fixed, deep shoulder supplies the mass; the narrower FOREARM
+        // lengthens with distance. The elbow never travels unboundedly out
+        // of the chest, so the limb stays physically attached when reaching
+        // high or backwards over the keys.
+        const upperReach = Math.min(79, Math.max(11, distance * .42));
+        const bend = Math.min(33, Math.max(8, distance * .18));
+        // Front reaches lift the elbow over the keys; rear reaches fold it
+        // down beside the body. One continuous rotation, no inside-out kink.
+        const bendSide = .7 + .3 * Math.tanh(-dx / 45);
+        const fold = Math.max(0, 1 - distance / 28);
+        const elbow = {
+          x: SHOULDER.x + ux * upperReach + uy * bend * bendSide - fold * 16,
+          y: SHOULDER.y + uy * upperReach - ux * bend * bendSide + fold * 12
+        };
+        const upperLength = Math.hypot(elbow.x - SHOULDER.x, elbow.y - SHOULDER.y) || 1;
+        const lowerLength = Math.hypot(x - elbow.x, y - elbow.y) || 1;
+        const upperNormal = {
+          x: -(elbow.y - SHOULDER.y) / upperLength,
+          y: (elbow.x - SHOULDER.x) / upperLength
+        };
+        const lowerNormal = {
+          x: -(y - elbow.y) / lowerLength,
+          y: (x - elbow.x) / lowerLength
+        };
+        const normalSum = {
+          x: upperNormal.x + lowerNormal.x,
+          y: upperNormal.y + lowerNormal.y
+        };
+        const norm = Math.hypot(normalSum.x, normalSum.y);
+        const jointNormal = norm < .15 ? lowerNormal : {
+          x: normalSum.x / norm, y: normalSum.y / norm
+        };
+        const radians = rotation * Math.PI / 180;
+        const wristNormal = {
+          x: lowerNormal.x * Math.cos(radians) - lowerNormal.y * Math.sin(radians),
+          y: lowerNormal.x * Math.sin(radians) + lowerNormal.y * Math.cos(radians)
+        };
+        const wrist = {
+          x: x - (x - elbow.x) / lowerLength * 17,
+          y: y - (y - elbow.y) / lowerLength * 17
+        };
+        const plus = function (p, n, w) {
+          return { x: p.x + n.x * w, y: p.y + n.y * w };
+        };
+        // The contour disappears into the SAME two places in the chest in
+        // every pose; it cannot pull free or open a gap at the shoulder.
+        const shoulderUpper = { x: 13, y: 112 };
+        const shoulderLower = { x: 76, y: 216 };
+        const elbowUpper = plus(elbow, jointNormal, 16);
+        const elbowLower = plus(elbow, jointNormal, -16);
+        // The forearm narrows toward the wrist, followed by a rounded,
+        // slightly broader paw rather than a pointed triangular hand.
+        const wristUpper = plus(wrist, wristNormal, 9);
+        const wristLower = plus(wrist, wristNormal, -9);
+        const fmt = function (n) { return n.toFixed(1); };
+        const coords = function (p) { return fmt(p.x) + ' ' + fmt(p.y); };
+        const midpoint = function (a, b, t) { return mixPoint(a, b, t); };
+
+        foreleg.setAttribute('d', [
+          'M', coords(shoulderUpper),
+          // Rounded muscular shoulder, not two straight sides of a triangle.
+          'C', coords(plus(midpoint(shoulderUpper, elbowUpper, .28), jointNormal, 10)),
+               coords(plus(midpoint(shoulderUpper, elbowUpper, .76), jointNormal, 4)), coords(elbowUpper),
+          // Gently taper 32 units across the elbow to 18 at the wrist.
+          'C', coords(plus(midpoint(elbowUpper, wristUpper, .31), lowerNormal, 3)),
+               coords(midpoint(elbowUpper, wristUpper, .77)), coords(wristUpper),
+          'C', coords(plus({ x: x - (x - wrist.x) * .34,
+                            y: y - (y - wrist.y) * .34 }, wristNormal, 13)),
+               coords(plus({ x: x, y: y }, wristNormal, 9)), fmt(x), fmt(y),
+          'C', coords(plus({ x: x, y: y }, wristNormal, -10)),
+               coords(plus({ x: x - (x - wrist.x) * .34,
+                            y: y - (y - wrist.y) * .34 }, wristNormal, -12)), coords(wristLower),
+          'C', coords(midpoint(wristLower, elbowLower, .34)),
+               coords(plus(midpoint(wristLower, elbowLower, .79), lowerNormal, -3)), coords(elbowLower),
+          'C', coords(plus(midpoint(elbowLower, shoulderLower, .3), jointNormal, -7)),
+               coords(plus(midpoint(elbowLower, shoulderLower, .73), jointNormal, -10)), coords(shoulderLower),
+          'Q', coords({ x: 40, y: 167 }), coords(shoulderUpper), 'Z'
+        ].join(' '));
+        // The pad surface follows the limb, including reaches behind the
+        // cat. Its parent is the SVG's topmost painted group, never masked.
+        if (elbowJoint) {
+          elbowJoint.setAttribute('cx', fmt(elbow.x));
+          elbowJoint.setAttribute('cy', fmt(elbow.y));
+        }
+        if (shoulderRound) {
+          const upperDx = (elbow.x - SHOULDER.x) / upperLength;
+          const upperDy = (elbow.y - SHOULDER.y) / upperLength;
+          const upperAngle = Math.atan2(upperDy, upperDx) * 180 / Math.PI;
+          const reachingLeft = Math.min(1, Math.max(0, -dx / 70));
+          shoulderRound.setAttribute('rx', fmt(mix(33, 43, reachingLeft)));
+          shoulderRound.setAttribute('ry', fmt(mix(24, 27, reachingLeft)));
+          shoulderRound.setAttribute('transform', 'translate(' +
+            fmt(SHOULDER.x + upperDx * 13) + ' ' +
+            fmt(SHOULDER.y + upperDy * 13) + ') rotate(' + fmt(upperAngle) + ')');
+        }
+        if (pawHead) {
+          const direction = Math.atan2(y - elbow.y, x - elbow.x) * 180 / Math.PI;
+          pawHead.setAttribute('transform', 'translate(' + fmt(x) + ' ' + fmt(y) +
+            ') rotate(' + fmt(direction) + ')');
+        }
+      }
+
+      function draw(now) {
+        frameId = 0;
+        if (!sig.isConnected) return;
+        const entering = !entered && !tapping && !reduceMotion.matches;
+        const entranceElapsed = entering ? Math.max(0, now - wakeStarted) : ENTRANCE_MS;
+        const phase = tapping ? attackPhase : paused ? pausePhase : ((now - started) % PERIOD) / PERIOD;
+        // The GIF peaks near frame 13 and reaches its quiet pose near frame 57.
+        const swing = reduceMotion.matches ? 0 : Math.cos(2 * Math.PI * (phase - .15));
+        const eyeFade = progress(entranceElapsed, EYE_DELAY, EYE_FADE_MS);
+        const wave = reduceMotion.matches ? 0 : (1 + swing) / 2 * eyeFade;
+        glowEl.style.opacity = wave.toFixed(3);
+        eyes.forEach(function (eye) {
+          const size = mix(2, 7, wave);
+          eye.el.setAttribute('x', mix(eye.x0, eye.x1, wave).toFixed(2));
+          eye.el.setAttribute('y', mix(eye.y0, eye.y1, wave).toFixed(2));
+          eye.el.setAttribute('width', size.toFixed(2));
+          eye.el.setAttribute('height', size.toFixed(2));
+          eye.el.setAttribute('rx', '1.6');
+          eye.el.setAttribute('ry', '1.6');
+          eye.el.style.filter = wave > .01
+            ? 'drop-shadow(0 0 ' + (1.5 * wave).toFixed(2) + 'px rgba(255,215,122,' + wave.toFixed(2) + ')) ' +
+              'drop-shadow(0 0 ' + (4 * wave).toFixed(2) + 'px rgba(255,183,52,' + wave.toFixed(2) + '))'
+            : '';
+        });
+        let angle = 3.8 * swing * smoothstep(progress(entranceElapsed, NAME_DELAY, NAME_FADE_MS));
+        if (tapping) {
+          const seconds = Math.min(50, Math.max(1, now - releaseLast)) / 1000;
+          releaseLast = now;
+          releaseVelocity -= nameAngle * 175 * seconds;
+          releaseVelocity *= Math.exp(-9.3 * seconds);
+          nameAngle += releaseVelocity * seconds;
+          if (Math.abs(nameAngle) < .008 && Math.abs(releaseVelocity) < .06) {
+            nameAngle = 0;
+            releaseVelocity = 0;
+          }
+          angle = nameAngle;
+        } else nameAngle = angle;
+        name.style.transform = 'rotate(' + angle.toFixed(3) + 'deg)';
+        const point = nameContact();
+        if (tapping) {
+          const elapsed = Math.max(0, now - attackStarted);
+          const swatIndex = Math.min(2, Math.floor(elapsed / SWAT_PERIOD));
+          const beat = (elapsed % SWAT_PERIOD) / SWAT_PERIOD;
+          const guard = { x: -9, y: 113 };
+          const raised = { x: attackHit.x - 7, y: attackHit.y - 38 };
+          let paw = attackHit;
+          let rotation = 18;
+          if (elapsed < 3 * SWAT_PERIOD) {
+            if (beat < .18) { paw = guard; rotation = -19; }
+            else if (beat < .36) { paw = mixPoint(guard, raised, easeOut((beat - .18) / .18)); rotation = -24; }
+            else if (beat < .49) {
+              const t = Math.pow((beat - .36) / .13, 2);
+              paw = mixPoint(raised, attackHit, t);
+              rotation = mix(-24, 18, t);
+            } else if (beat < .55) { paw = attackHit; }
+            else if (swatIndex < 2 && beat < .77) {
+              const t = easeOut((beat - .55) / .22);
+              paw = mixPoint(attackHit, guard, t);
+              rotation = mix(18, -19, t);
+            } else if (swatIndex < 2) { paw = guard; rotation = -19; }
+          }
+          renderPaw(paw.x, paw.y, rotation);
+          const landed = Math.min(3, Math.max(0, Math.floor(elapsed / SWAT_PERIOD - .49) + 1));
+          const eyeSize = landed ? SWAT_SIZES[landed - 1] : 2;
+          eyes.forEach(function (eye) {
+            const cx = eye.x0 + 1;
+            const cy = eye.y0 + 1;
+            eye.el.setAttribute('x', (cx - eyeSize / 2).toFixed(2));
+            eye.el.setAttribute('y', (cy - eyeSize / 2).toFixed(2));
+            eye.el.setAttribute('width', eyeSize.toFixed(2));
+            eye.el.setAttribute('height', eyeSize.toFixed(2));
+            eye.el.setAttribute('rx', (eyeSize / 2).toFixed(2));
+            eye.el.setAttribute('ry', (eyeSize / 2).toFixed(2));
+            eye.el.style.filter = 'drop-shadow(0 0 1.5px #ff4545) drop-shadow(0 0 4px #e92727)';
+          });
+          glowEl.style.opacity = '1';
+        } else if (point) {
+          const lift = smoothstep(progress(entranceElapsed, PAW_RISE_DELAY, PAW_RISE_MS));
+          const paw = mixPoint(TUCKED, point, lift);
+          renderPaw(paw.x, paw.y, angle * lift);
+        }
+        if (entering) {
+          if (entranceElapsed >= EYE_DELAY) sig.classList.add('mp-signature--eyes-on');
+          if (entranceElapsed >= PAW_SHOW_DELAY) sig.classList.add('mp-signature--paw-visible');
+          if (entranceElapsed >= ENTRANCE_MS) {
+            entered = true;
+            entrancePending = false;
+            entranceTimers = [];
+            if (observer) observer.disconnect();
+          }
+        } else sig.classList.add('mp-signature--awake', 'mp-signature--eyes-on', 'mp-signature--paw-visible');
+        if (tapping || (!reduceMotion.matches && !paused)) frameId = requestAnimationFrame(draw);
+      }
+
+      function resume() {
+        if (entered && !frameId && !paused) frameId = requestAnimationFrame(draw);
+      }
+      function scheduleEntrance() {
+        if (entered || entrancePending || tapping) return;
+        entrancePending = true;
+        entranceTimers.push(window.setTimeout(function () {
+          if (!sig.isConnected || tapping) return;
+          wakeStarted = performance.now();
+          // Phase .65 starts the breathing wave at zero when the eyes appear.
+          // The same phase continues after the entrance, without a reset.
+          started = wakeStarted + EYE_DELAY - .65 * PERIOD;
+          sig.classList.add('mp-signature--awake');
+          resumeEntrance();
+        }, APPEAR_DELAY));
+      }
+      function resumeEntrance() {
+        if (!frameId) frameId = requestAnimationFrame(draw);
+      }
+      function activate() {
+        if (tapping) return;
+        if (reduceMotion.matches) {
+          window.open(sig.dataset.href, '_blank', 'noopener,noreferrer');
+          return;
+        }
+        const now = performance.now();
+        attackPhase = entered ? (paused ? pausePhase : ((now - started) % PERIOD) / PERIOD) : 0;
+        releaseVelocity = paused || !entered ? 0
+          : -3.8 * 2 * Math.PI * 1000 / PERIOD * Math.sin(2 * Math.PI * (attackPhase - .15));
+        releaseLast = now;
+        entered = true;
+        clearEntrance();
+        if (observer) observer.disconnect();
+        wakeStarted = 0;
+        const point = nameContact();
+        attackHit = point ? { x: point.x, y: point.y - 6 } : { x: 58, y: 42 };
+        attackStarted = now;
+        tapping = true;
+        sig.classList.add('mp-signature--hunt');
+        if (!frameId) frameId = requestAnimationFrame(draw);
+        window.setTimeout(function () {
+          tapping = false;
+          sig.classList.remove('mp-signature--hunt');
+          if (paused) pausePhase = .4;
+          else started = performance.now() - .4 * PERIOD;
+          if (!frameId) frameId = requestAnimationFrame(draw);
+          window.open(sig.dataset.href, '_blank', 'noopener,noreferrer');
+        }, 3 * SWAT_PERIOD + HOLD_MS);
+      }
+      sig.addEventListener('click', function (event) {
+        event.preventDefault();
+        activate();
+      });
+      sig.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          activate();
+          return;
+        }
+        if (event.code !== 'Space' || tapping || !entered) return;
+        event.preventDefault();
+        if (!paused) {
+          pausePhase = ((performance.now() - started) % PERIOD) / PERIOD;
+          paused = true;
+          if (frameId) cancelAnimationFrame(frameId);
+          frameId = 0;
+        } else {
+          started = performance.now() - pausePhase * PERIOD;
+          paused = false;
+          resume();
+        }
+      });
+      reduceMotion.addEventListener('change', function () {
+        if (frameId) cancelAnimationFrame(frameId);
+        frameId = 0;
+        if (reduceMotion.matches) {
+          clearEntrance();
+          if (observer) observer.disconnect();
+          entered = true;
+          wakeStarted = 0;
+          draw(performance.now());
+        } else resume();
+      });
+      if (reduceMotion.matches) {
+        entered = true;
+        draw(started);
+      } else if ('IntersectionObserver' in window) {
+        observer = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            const fullyVisible = entry.isIntersecting && entry.intersectionRatio >= .98;
+            if (fullyVisible) scheduleEntrance();
+            else if (!entered) clearEntrance();
+          });
+        }, { threshold: [0, .98, 1] });
+        observer.observe(sig);
+      } else scheduleEntrance();
+    });
+  })();
+</script>
+</body></html>

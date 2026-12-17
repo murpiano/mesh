@@ -15,6 +15,7 @@ internal sealed class MeshDriveRefreshMonitor : IDisposable
 {
     private const uint UpdatedDirectory = 0x00001000;
     private const uint UpdatedItem = 0x00002000;
+    private const uint DeletedItem = 0x00000004;
     private const uint PathW = 0x0005;
     private readonly MeshDriveManager _drives;
     private CancellationTokenSource? _stop;
@@ -54,6 +55,7 @@ internal sealed class MeshDriveRefreshMonitor : IDisposable
                     var changes = previous == null ? current.Keys.ToArray()
                         : current.Where(item => !previous.TryGetValue(item.Key, out var version) || version != item.Value)
                             .Select(item => item.Key).Concat(previous.Keys.Except(current.Keys, StringComparer.OrdinalIgnoreCase)).ToArray();
+                    var changedDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var path in changes)
                     {
                         token.ThrowIfCancellationRequested();
@@ -62,9 +64,24 @@ internal sealed class MeshDriveRefreshMonitor : IDisposable
                         var result = DavInvalidateCache(url);
                         if (result != 0) DebugLog.Write($"WebDAV cache invalidation failed: {path} error={result}");
                         var parent = Path.GetDirectoryName(path.Replace('/', '\\')) ?? "";
+                        changedDirectories.Add(Path.Combine(drive + "\\", parent));
+                        var parentUrl = $"http://127.0.0.1:{MeshWebDavBridge.Port}/{peer}/" +
+                            (parent.Length == 0 ? "" : string.Join('/', parent.Replace('\\', '/').Split('/').Select(Uri.EscapeDataString)) + "/");
+                        var parentResult = DavInvalidateCache(parentUrl);
+                        if (parentResult != 0) DebugLog.Write($"WebDAV parent cache invalidation failed: {parent} error={parentResult}");
                         SHChangeNotify(UpdatedDirectory, PathW, Path.Combine(drive + "\\", parent), IntPtr.Zero);
                         if (current.ContainsKey(path))
                             SHChangeNotify(UpdatedItem, PathW, Path.Combine(drive + "\\", path.Replace('/', '\\')), IntPtr.Zero);
+                        else
+                            SHChangeNotify(DeletedItem, PathW, Path.Combine(drive + "\\", path.Replace('/', '\\')), IntPtr.Zero);
+                    }
+                    // The WebDAV redirector can keep a stale existence entry until the parent is
+                    // enumerated, even after DavInvalidateCache succeeds. Refresh that listing.
+                    foreach (var directory in changedDirectories)
+                    {
+                        try { _ = Directory.GetFileSystemEntries(directory); }
+                        catch (IOException) { /* The phone may disconnect between poll and refresh. */ }
+                        SHChangeNotify(UpdatedDirectory, PathW, directory, IntPtr.Zero);
                     }
                     previous = current;
                 }

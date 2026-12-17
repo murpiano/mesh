@@ -4,11 +4,8 @@ import android.os.Bundle
 import android.view.View
 import android.widget.TextView
 import android.widget.Button
+import android.widget.Toast
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.CancellationException
 import com.mesh.R
 
 /**
@@ -24,16 +21,27 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
         private const val ARG_PEER_UUID = "peerUuid"
         private const val ARG_PEER_NAME = "peerName"
 
-        fun newInstance(peerUuid: String, peerName: String): DeviceFragment = DeviceFragment().apply {
+        fun newInstance(peerUuid: String, peerName: String, googleRoute: String? = null,
+            systemRoute: String? = null): DeviceFragment = DeviceFragment().apply {
             arguments = Bundle().apply {
                 putString(ARG_PEER_UUID, peerUuid)
                 putString(ARG_PEER_NAME, peerName)
+                putString("googleRoute", googleRoute)
+                putString("systemRoute", systemRoute)
             }
         }
     }
 
     val peerUuid: String get() = requireArguments().getString(ARG_PEER_UUID)!!
+    fun recreatedForUi(): DeviceFragment = DeviceFragment().apply {
+        arguments = Bundle(requireArguments()).apply {
+            putString("selectedSection", currentSection?.name)
+        }
+    }
     private val peerName: String get() = requireArguments().getString(ARG_PEER_NAME)!!
+    private val isMesh: Boolean get() = !peerUuid.startsWith("google-cast:") &&
+        !peerUuid.startsWith("system-cast:") && !peerUuid.startsWith("lan:")
+    private val isPaired: Boolean get() = mainActivity.displayDeviceRows.any { it.uuid == peerUuid && it.isPaired }
 
     private var statusStripe: View? = null
     private var statusLabel: TextView? = null
@@ -46,13 +54,13 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
     private var castLabel: TextView? = null
     private var remoteLabel: TextView? = null
     private var pendingSection: Section? = null
+    private var currentSection: Section? = null
 
     private val mainActivity: MainActivity get() = requireActivity() as MainActivity
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         view.findViewById<TextView>(R.id.deviceNameText).text = peerName
-        view.findViewById<View>(R.id.backButton).setOnClickListener { mainActivity.openDevicesPage() }
         view.findViewById<View>(R.id.meshTitle).setOnClickListener { mainActivity.openDevicesPage() }
         view.findViewById<View>(R.id.settingsButton).setOnClickListener { mainActivity.openSettingsPage() }
 
@@ -64,6 +72,8 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
         explorerLabel = view.findViewById(R.id.explorerSectionLabel)
         castTab = view.findViewById(R.id.castSectionTab)
         castLabel = view.findViewById(R.id.castSectionLabel)
+        chatTab?.alpha = if (isPaired) 1f else 0.4f
+        explorerTab?.alpha = if (isPaired) 1f else 0.4f
         remoteTab = null
         remoteLabel = null
 
@@ -71,19 +81,8 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
         explorerTab?.setOnClickListener { selectSection(Section.EXPLORER) }
         castTab?.setOnClickListener { selectSection(Section.CAST) }
         remoteTab?.setOnClickListener { selectSection(Section.REMOTE) }
-        view.findViewById<Button>(R.id.getClipboardButton).setOnClickListener { button ->
-            viewLifecycleOwner.lifecycleScope.launch {
-                val status = view.findViewById<TextView>(R.id.clipboardStatus)
-                button.isEnabled = false; status.text = "Getting clipboard..."
-                try { mainActivity.takeClipboard(peerUuid); status.text = "Clipboard received." }
-                catch (_: TimeoutCancellationException) { status.text = "No reply. Open Mesh on the other device and try again." }
-                catch (e: CancellationException) { throw e }
-                catch (e: Exception) { status.text = if (e is java.io.IOException) e.message else "Cannot access the clipboard. Try again." }
-                finally { button.isEnabled = true }
-            }
-        }
-
-        selectSection(Section.CHAT)
+        val restored = requireArguments().getString("selectedSection")?.let { runCatching { Section.valueOf(it) }.getOrNull() }
+        selectSection(currentSection ?: restored ?: if (isPaired) Section.CHAT else Section.CAST)
         refreshConnectionState()
         refreshCastSection()
     }
@@ -113,6 +112,10 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
     private enum class Section { CHAT, EXPLORER, CAST, REMOTE }
 
     private fun selectSection(section: Section) {
+        if (section != Section.CAST && !isPaired) {
+            if (isMesh) Toast.makeText(requireContext(), "Connect with Mesh", Toast.LENGTH_SHORT).show()
+            return
+        }
         // Connection/cast callbacks also arrive while another app is being shared. Defer
         // navigation until the fragment is mutable again instead of losing saved state.
         if (!isAdded || childFragmentManager.isStateSaved) {
@@ -122,15 +125,16 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
         val fragment = when (section) {
             Section.CHAT -> ChatFragment.newInstance(peerUuid)
             Section.EXPLORER -> ExplorerFragment.newInstance(peerUuid)
-            Section.CAST -> CastControlsFragment.newInstance(peerUuid)
+            Section.CAST -> CastControlsFragment.newInstance(peerUuid, peerName,
+                requireArguments().getString("googleRoute"), requireArguments().getString("systemRoute"))
             Section.REMOTE -> RemoteControlFragment.newInstance(peerUuid)
         }
         childFragmentManager.beginTransaction().replace(R.id.deviceChildContainer, fragment).commit()
+        currentSection = section
 
         // isActivated, not a background colour: tab_selector carries both the open tab's colour
         // and the ripple, and a colour set here would hide them.
         chatTab?.isActivated = section == Section.CHAT
-        view?.findViewById<View>(R.id.clipboardBar)?.visibility = if (section == Section.CHAT) View.VISIBLE else View.GONE
         explorerTab?.isActivated = section == Section.EXPLORER
         castTab?.isActivated = section == Section.CAST
         remoteTab?.isActivated = section == Section.REMOTE
@@ -149,6 +153,11 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
     private fun castChild(): CastControlsFragment? =
         childFragmentManager.findFragmentById(R.id.deviceChildContainer) as? CastControlsFragment
 
+    fun refreshLocalFolderName() {
+        (childFragmentManager.findFragmentById(R.id.deviceChildContainer) as? ExplorerFragment)
+            ?.onDeviceNameChanged()
+    }
+
     /**
      * Shows or hides the cast tab and redraws its controls. The tab is there only while this
      * device is connected and announced that it understands casting — an older build would
@@ -156,10 +165,7 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
      * the row's state lags behind.
      */
     fun refreshCastSection() {
-        val available = mainActivity.isCasting(peerUuid) ||
-            (mainActivity.peerSupportsCast(peerUuid) && mainActivity.isActivePeer(peerUuid))
-        castTab?.visibility = View.GONE
-        if (!available && castTab?.isActivated == true) selectSection(Section.CHAT)
+        castTab?.visibility = View.VISIBLE
         castChild()?.render()
     }
 
@@ -169,9 +175,11 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
      * state. Called whenever connection state could have changed (mirrors the Windows design's
      * RefreshTabConnectionState, see MainActivity.rebuildDeviceRows). */
     fun refreshConnectionState() {
-        val status = mainActivity.connectionStatusFor(peerUuid)
+        val status = if (isMesh) mainActivity.connectionStatusFor(peerUuid)
+            else MainActivity.ConnectionStatus.AVAILABLE
         val color = requireContext().getColor(status.colorRes)
-        statusStripe?.setBackgroundColor(color)
+        statusStripe?.setBackgroundColor(if (status == MainActivity.ConnectionStatus.CONNECTED)
+            color else android.graphics.Color.TRANSPARENT)
         statusLabel?.text = status.label
         statusLabel?.setTextColor(color)
         chatChild()?.refreshConnectionState()

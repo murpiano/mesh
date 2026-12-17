@@ -78,7 +78,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center"
-            android:text="Devices"
+            android:text="@string/devices"
             android:textColor="@color/text_primary"
             android:textStyle="bold"
             android:textSize="17sp"
@@ -94,8 +94,8 @@
                 android:id="@+id/statusHeaderColumn"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="Status"
+                android:gravity="start"
+                android:text="@string/status"
                 android:textColor="@color/text_secondary"
                 android:textStyle="bold"
                 android:textSize="13sp"
@@ -105,22 +105,20 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Name"
+                android:text="@string/name"
                 android:textColor="@color/text_secondary"
                 android:textStyle="bold"
                 android:textSize="13sp"/>
 
-            <!-- Empty, as wide as a row's 0/1 switch with its margins, so "State" below keeps
-                 sitting over the state column. -->
             <View
-                android:layout_width="62dp"
+                android:layout_width="48dp"
                 android:layout_height="1dp"/>
 
             <TextView
                 android:id="@+id/stateHeaderColumn"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="State"
+                android:text="@string/state"
                 android:textColor="@color/text_secondary"
                 android:textStyle="bold"
                 android:textSize="13sp"/>

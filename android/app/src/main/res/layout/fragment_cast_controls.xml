@@ -9,19 +9,23 @@
     android:background="@color/bg_screen"
     android:padding="20dp">
 
+    <Spinner android:id="@+id/castTechnology" android:layout_width="match_parent"
+        android:layout_height="56dp" android:background="@drawable/cast_selector_background"
+        android:contentDescription="Cast technology"/>
+
     <TextView
         android:id="@+id/castStateText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:textColor="@color/text_secondary"
-        android:textSize="14sp"/>
+        android:textSize="14sp" android:gravity="center" android:minHeight="120dp"/>
 
     <Button
         android:id="@+id/castToggleButton"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
-        android:text="Cast this screen"/>
+        android:text="@string/cast_this_screen"/>
 
     <TextView
         android:layout_width="match_parent"

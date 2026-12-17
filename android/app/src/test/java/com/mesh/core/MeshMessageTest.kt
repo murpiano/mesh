@@ -1,6 +1,7 @@
 package com.mesh.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,6 +12,15 @@ import java.io.DataOutputStream
 import java.io.IOException
 
 class MeshMessageTest {
+    @Test fun `share state wire format matches desktop`() {
+        val out = ByteArrayOutputStream()
+        MeshMessage.write(DataOutputStream(out), ShareState(true))
+        MeshMessage.write(DataOutputStream(out), ShareState(false))
+        assertArrayEquals(byteArrayOf(0x0E, 1, 0x0E, 0), out.toByteArray())
+        val input = DataInputStream(ByteArrayInputStream(out.toByteArray()))
+        assertEquals(ShareState(true), MeshMessage.read(input))
+        assertEquals(ShareState(false), MeshMessage.read(input))
+    }
     @Test
     fun `chat send round trips`() {
         val out = ByteArrayOutputStream()

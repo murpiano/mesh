@@ -19,7 +19,8 @@ data class DiscoveredDevice(
     val supportsSharedFolder: Boolean = false,
     val supportsClipboard: Boolean = false,
     val supportsCastReceiver: Boolean = false,
-    val supportsRemoteControl: Boolean = false
+    val supportsRemoteControl: Boolean = false,
+    val supportsShareState: Boolean = false
 )
 
 /**
@@ -47,6 +48,7 @@ class MeshDiscovery(context: Context) {
     private val lock = Any()
     @Volatile private var registrationListener: NsdManager.RegistrationListener? = null
     @Volatile private var discoveryListener: NsdManager.DiscoveryListener? = null
+    @Volatile private var pendingAdvertisement: (() -> Unit)? = null
 
     private val resolveQueue = ArrayDeque<NsdServiceInfo>()
     private var resolveInFlight = false
@@ -67,6 +69,8 @@ class MeshDiscovery(context: Context) {
             setAttribute("shared", "1")
             setAttribute("clipboard", "1")
             setAttribute("cast-receiver", "1")
+            setAttribute("jpeg", "1")
+            setAttribute("share-state", "1")
         }
 
         val listener = object : NsdManager.RegistrationListener {
@@ -75,8 +79,16 @@ class MeshDiscovery(context: Context) {
                 registrationListener = null // allow a retry
                 onError("mDNS registration failed (error $errorCode)")
             }
-            override fun onServiceUnregistered(info: NsdServiceInfo) {}
-            override fun onUnregistrationFailed(info: NsdServiceInfo, errorCode: Int) {}
+            override fun onServiceUnregistered(info: NsdServiceInfo) {
+                val next = pendingAdvertisement
+                pendingAdvertisement = null
+                next?.invoke()
+            }
+            override fun onUnregistrationFailed(info: NsdServiceInfo, errorCode: Int) {
+                pendingAdvertisement = null
+                registrationListener = this
+                onError("mDNS name update failed (error $errorCode)")
+            }
         }
         registrationListener = listener
         try {
@@ -84,6 +96,29 @@ class MeshDiscovery(context: Context) {
         } catch (e: Exception) {
             registrationListener = null
             onError("mDNS registration failed: ${e.message}")
+        }
+    }
+
+    /** Publish a changed display name without stopping the discovery listener. */
+    fun updateAdvertisement(uuid: String, name: String, platform: String, port: Int,
+                            onError: (String) -> Unit = {}) {
+        if (pendingAdvertisement != null) {
+            pendingAdvertisement = { advertise(uuid, name, platform, port, onError) }
+            return
+        }
+        val current = registrationListener
+        if (current == null) {
+            advertise(uuid, name, platform, port, onError)
+            return
+        }
+        try {
+            pendingAdvertisement = { advertise(uuid, name, platform, port, onError) }
+            registrationListener = null
+            nsdManager.unregisterService(current)
+        } catch (e: Exception) {
+            pendingAdvertisement = null
+            registrationListener = current
+            onError("mDNS name update failed: ${e.message}")
         }
     }
 
@@ -164,7 +199,8 @@ class MeshDiscovery(context: Context) {
                             info.attributes["shared"]?.toString(Charsets.UTF_8) == "1",
                             info.attributes["clipboard"]?.toString(Charsets.UTF_8) == "1",
                             info.attributes["cast-receiver"]?.toString(Charsets.UTF_8) == "1",
-                            info.attributes["control"]?.toString(Charsets.UTF_8) == "1"))
+                            info.attributes["control"]?.toString(Charsets.UTF_8) == "1",
+                            info.attributes["share-state"]?.toString(Charsets.UTF_8) == "1"))
                     }
                     resolveNext(onFound)
                 }
@@ -184,6 +220,7 @@ class MeshDiscovery(context: Context) {
     }
 
     fun stop() {
+        pendingAdvertisement = null
         registrationListener?.let { runCatching { nsdManager.unregisterService(it) } }
         registrationListener = null
         stopBrowsing()

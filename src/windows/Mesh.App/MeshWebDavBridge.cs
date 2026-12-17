@@ -58,7 +58,7 @@ internal sealed class MeshWebDavBridge : IDisposable
             }
             var (peer, segments) = ParsePath(request.Url!);
             var endpoint = _endpointForPeer(peer);
-            if (endpoint == null) { response.StatusCode = 503; response.StatusDescription = "Mesh phone is offline"; return; }
+            if (endpoint == null) { response.StatusCode = 503; response.StatusDescription = "Mesh device is offline"; return; }
             var (root, entry) = await ResolveAsync(endpoint, segments, _stop.Token);
             var path = entry?.Path ?? root.Path;
             switch (request.HttpMethod)
@@ -211,8 +211,9 @@ internal sealed class MeshWebDavBridge : IDisposable
         ExplorerEndpoint endpoint, string[] segments, CancellationToken token)
     {
         var roots = await ExplorerFiles.ListAsync(endpoint, "", token);
-        var root = roots.Entries.FirstOrDefault(e => e.Directory && e.Name.Equals("Mesh", StringComparison.OrdinalIgnoreCase))
-            ?? throw new DirectoryNotFoundException("Phone Mesh folder unavailable.");
+        var root = roots.Entries.FirstOrDefault(e => e.Directory && e.Name.StartsWith("mesh-", StringComparison.OrdinalIgnoreCase))
+            ?? roots.Entries.FirstOrDefault(e => e.Directory && e.Name.Equals("my-mesh", StringComparison.OrdinalIgnoreCase))
+            ?? throw new DirectoryNotFoundException("Device Mesh folder unavailable.");
         ExplorerEntry current = root;
         foreach (var segment in segments)
         {
