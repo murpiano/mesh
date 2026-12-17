@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
@@ -72,7 +73,8 @@ public partial class MainWindow : Window, IPairingPrompt
 
     private enum Section { Chat, Cast, Explorer }
 
-    private readonly MeshDiscovery _discovery = new();
+    private MeshDiscovery _discovery = new();
+    private readonly DispatcherTimer _networkRefreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     // Live mDNS presence, keyed by uuid. Source of truth for "is this device online right now";
     // merged with PairedDeviceStore (on disk) into _deviceRows, the unified list the UI binds to.
     private readonly Dictionary<string, DiscoveredDevice> _discovered = new();
@@ -247,6 +249,17 @@ public partial class MainWindow : Window, IPairingPrompt
         catch (Exception ex) { DebugLog.Write("WebDAV listener failed: " + ex); }
         _ = ListenLoopAsync();
         StartDiscovery();
+        _networkRefreshTimer.Tick += (_, _) =>
+        {
+            _networkRefreshTimer.Stop();
+            _discovery.Dispose();
+            _discovery = new MeshDiscovery();
+            _discovered.Clear();
+            _lanHosts = Array.Empty<string>();
+            RebuildDeviceRows();
+            StartDiscovery();
+        };
+        NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
 
         var trayMenu = new Forms.ContextMenuStrip();
         trayMenu.Items.Add("Открыть Mesh", null, (_, _) => Dispatcher.Invoke(RestoreFromTray));
@@ -279,6 +292,13 @@ public partial class MainWindow : Window, IPairingPrompt
         WindowState = WindowState.Normal;
         Activate();
     }
+
+    private void OnNetworkAddressChanged(object? sender, EventArgs e) =>
+        Dispatcher.InvokeAsync(() =>
+        {
+            _networkRefreshTimer.Stop();
+            _networkRefreshTimer.Start();
+        });
 
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
@@ -674,7 +694,6 @@ public partial class MainWindow : Window, IPairingPrompt
     private void DeviceRow_RightClick(object sender, MouseButtonEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: DeviceRow row }) return;
-        if (row.IsLanOnly) return;
         e.Handled = true;
         _popup.Show(ActionsFor(row), action => HandleDeviceAction(action, row), onDismiss: () =>
         {
@@ -986,7 +1005,9 @@ public partial class MainWindow : Window, IPairingPrompt
         uuids.Remove(_selfUuid);
         // A blacklisted device is not on this screen at all — the Settings page is where it can
         // be found and let back in.
-        foreach (var blocked in BlockedDeviceStore.Load(_blockedDevicesPath)) uuids.Remove(blocked.Uuid);
+        var blockedUuids = BlockedDeviceStore.Load(_blockedDevicesPath)
+            .Select(device => device.Uuid).ToHashSet();
+        uuids.ExceptWith(blockedUuids);
 
         var rows = uuids.Select(uuid =>
         {
@@ -1005,7 +1026,7 @@ public partial class MainWindow : Window, IPairingPrompt
         })
         .ToList();
         var knownIps = rows.Select(r => r.IpAddress).Where(ip => ip.Length > 0).ToHashSet();
-        rows.AddRange(_lanHosts.Where(ip => !knownIps.Contains(ip))
+        rows.AddRange(_lanHosts.Where(ip => !knownIps.Contains(ip) && !blockedUuids.Contains("lan:" + ip))
             .Select(ip => new DeviceRow("lan:" + ip, ip, true, false, false, false, ip, 0, false, false)));
         rows = rows.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
 
@@ -2139,6 +2160,8 @@ public partial class MainWindow : Window, IPairingPrompt
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
+        _networkRefreshTimer.Stop();
         _driveRefresh.Dispose();
         _trayIcon?.Dispose();
         _webDav?.Dispose();

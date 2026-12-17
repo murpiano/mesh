@@ -139,6 +139,7 @@
                         </ListBox.ItemContainerStyle>
                         <ListBox.ItemTemplate>
                             <DataTemplate>
+                                <Grid>
                                 <Button Style="{StaticResource DeviceRowButton}"
                                         Click="DeviceRow_Click" MouseRightButtonUp="DeviceRow_RightClick">
                                 <Grid Background="Transparent">
@@ -182,17 +183,20 @@
                                             </Path.Style>
                                     </Path>
                                     <TextBlock Grid.Column="3" Text="Подключение" FontSize="14" Height="0" Visibility="Hidden"/>
-                                    <Grid Grid.Column="3" Width="112" Height="36">
-                                        <ComboBox ItemsSource="{Binding StateOptions}"
-                                                  SelectedItem="{Binding StateLabel, Mode=OneWay}"
-                                                  Style="{StaticResource DarkComboBox}" FontSize="14"
-                                                  DropDownClosed="DeviceState_DropDownClosed"/>
-                                        <TextBlock Text="▾" FontSize="12" Foreground="{DynamicResource TextSecondary}"
-                                                   HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
-                                                   IsHitTestVisible="False"/>
-                                    </Grid>
+                                    <Border Grid.Column="3" Width="112" Height="36" Background="Transparent"/>
                                 </Grid>
                                 </Button>
+                                <Grid Width="112" Height="36" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                      Panel.ZIndex="1">
+                                    <ComboBox ItemsSource="{Binding StateOptions}"
+                                              SelectedItem="{Binding StateLabel, Mode=OneWay}"
+                                              Style="{StaticResource DarkComboBox}" FontSize="14"
+                                              DropDownClosed="DeviceState_DropDownClosed"/>
+                                    <TextBlock Text="▾" FontSize="12" Foreground="{DynamicResource TextSecondary}"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                               IsHitTestVisible="False"/>
+                                </Grid>
+                                </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>

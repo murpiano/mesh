@@ -30,17 +30,7 @@ fi
 bump=0 # 0 none, 1 patch, 2 minor, 3 major
 breaking=() added=() fixed=()
 
-entry() {
-  local subject=$1 body=$2 paragraph
-  # First paragraph of the body, without trailers, joined into one line.
-  paragraph=$(printf '%s\n' "$body" | sed '/^[A-Za-z-]*: /d; /^BREAKING CHANGE/d' |
-    awk 'NF {printf "%s%s", sep, $0; sep = " "; seen = 1; next} seen {exit}')
-  if [ -n "$paragraph" ]; then
-    printf -- '- %s\n  %s' "$subject" "$paragraph"
-  else
-    printf -- '- %s' "$subject"
-  fi
-}
+entry() { printf -- '- %s' "$1"; }
 
 while IFS= read -r -d $'\x1e' record; do
   record=${record#$'\n'}
@@ -55,7 +45,7 @@ while IFS= read -r -d $'\x1e' record; do
   # Subjects start in lower case; notes start with a capital unless the word is a name (iOS).
   first=${text%% *}
   [[ ${first:1} =~ [[:upper:]] ]] || text=${text^}
-  item=$(entry "$text" "$body")
+  item=$(entry "$text")
   if [ -n "$bang" ] || grep -q '^BREAKING CHANGE' <<<"$body"; then
     breaking+=("$item")
     bump=3
