@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mesh – desktop settings preview</title>
+  <style>
+    :root { font: 14px/1.45 "Segoe UI", Arial, sans-serif; color-scheme: dark; --page:#0c1f33; --window:#193754; --panel:#203f5e; --field:#1e3d5a; --text:#f4f7fb; --muted:#a9c5d8; --line:#36566f; --active:#3e6988; --accent:#55d49b; --caption:#dce7ee; }
+    :root[data-theme="light"] { color-scheme: light; --page:#e8dfd1; --window:#f2ecdf; --panel:#ebe1d1; --field:#e5d8c6; --text:#12263a; --muted:#647382; --line:#b7a88f; --active:#c9e5e8; --accent:#22815d; --caption:#314559; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; display:grid; place-items:center; background:radial-gradient(circle at 50% 20%, #446179 0, var(--page) 55%); color:var(--text); padding:22px; }
+    .preview { width:min(420px,100%); }
+    .caption { margin:0 0 10px; text-align:center; color:var(--caption); font-size:12px; letter-spacing:.06em; text-transform:uppercase; }
+    .window { background:var(--window); border:1px solid var(--line); border-radius:14px; box-shadow:0 28px 65px #0007,0 8px 20px #0003; overflow:hidden; }
+    .titlebar { display:flex; align-items:center; height:32px; padding:0 12px; gap:9px; background:#142c45; color:#fff; font-size:12px; }
+    .logo { background:#1262c0; color:white; width:16px; height:16px; border-radius:4px; display:grid; place-items:center; font-weight:800; }
+    .controls { margin-left:auto; letter-spacing:12px; white-space:nowrap; }
+    .head { padding:17px 22px 15px; font-size:24px; font-weight:700; }
+    .content { padding:0 20px 20px; }
+    .row { border-top:1px solid var(--line); padding:15px 0; }
+    label,.label { display:block; font-size:12px; font-weight:600; margin-bottom:9px; }
+    input { width:100%; min-height:38px; border:1px solid transparent; border-radius:10px; padding:7px 12px; color:var(--text); background:var(--field); font:inherit; outline:none; }
+    input:focus-visible { border-color:var(--accent); }
+    button { font:inherit; color:var(--text); background:transparent; border:1px solid var(--line); border-radius:8px; min-height:32px; padding:5px 11px; cursor:pointer; transition:background .15s,transform .15s,border-color .15s; }
+    button:hover:not(:disabled) { background:var(--active); transform:translateY(-1px); }
+    button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+    button:disabled { opacity:.4; cursor:default; }
+    button[aria-pressed="true"] { background:var(--active); border-color:var(--active); font-weight:600; }
+    .save { margin-top:10px; }
+    .choices { display:flex; justify-content:space-between; gap:12px; }
+    .choices .group:last-child { text-align:right; }
+    .group button + button { margin-left:4px; }
+    .muted { color:var(--muted); font-size:13px; }
+    .footer { display:flex; justify-content:space-between; align-items:center; gap:10px; border-top:1px solid var(--line); padding-top:13px; }
+    .badge { width:200px; height:51px; flex:none; overflow:hidden; }
+    .badge .scale { transform:scale(.75); transform-origin:top left; width:260px; height:68px; }
+    .note { color:var(--caption); text-align:center; font-size:12px; margin:11px 0 0; }
+    @media(max-width:370px) { .content{padding:0 14px 14px}.footer{gap:4px}.badge{width:195px} }
+  </style>
+</head>
+<body>
+  <main class="preview">
+    <p class="caption">Desktop settings preview</p>
+    <section class="window" aria-label="Mesh desktop settings">
+      <div class="titlebar"><span class="logo">M</span>Mesh Dev<span class="controls" aria-hidden="true">− □ ×</span></div>
+      <div class="head" data-i18n="settings">Settings</div>
+      <div class="content">
+        <div class="row"><label for="device-name" data-i18n="device">Device name</label><input id="device-name" value="PC" maxlength="32"><button class="save" id="save" disabled data-i18n="save">Save</button></div>
+        <div class="row choices"><div class="group"><div class="label" data-i18n="language">Language</div><button id="ru" aria-pressed="false">RU</button><button id="en" aria-pressed="true">ENG</button></div><div class="group"><div class="label" data-i18n="theme">Theme</div><button id="dark" aria-pressed="true">Dark</button><button id="light" aria-pressed="false">Light</button></div></div>
+        <div class="row"><div class="label" data-i18n="blacklist">Blacklist</div><div class="muted" data-i18n="none">No blocked devices.</div></div>
+        <div class="footer"><div class="badge" id="authorship" aria-label="Authored by murpiano"></div><button id="close" data-i18n="close">Close</button></div>
+      </div>
+    </section>
+    <p class="note">Interactive design preview – device features require the installed apps.<br><button id="open" hidden>Open settings</button></p>
+  </main>
+  <script>
+    fetch('signature-pointer.html').then(response=>response.text()).then(html=>{const documentFragment=new DOMParser().parseFromString(html,'text/html');const style=document.createElement('style');style.textContent=documentFragment.querySelectorAll('style')[1].textContent;document.head.append(style);$('authorship').innerHTML=documentFragment.querySelector('.scale').outerHTML;const script=document.createElement('script');script.textContent=documentFragment.querySelector('script').textContent;document.body.append(script)});
+    const translations={en:{settings:'Settings',device:'Device name',save:'Save',language:'Language',theme:'Theme',blacklist:'Blacklist',none:'No blocked devices.',close:'Close'},ru:{settings:'Настройки',device:'Имя устройства',save:'Сохранить',language:'Язык',theme:'Тема',blacklist:'Чёрный список',none:'Нет заблокированных устройств.',close:'Закрыть'}};
+    const $=id=>document.getElementById(id);
+    let savedName='PC';
+    $('device-name').addEventListener('input',()=>{$('save').disabled=$('device-name').value.trim()===savedName||!$('device-name').value.trim()});
+    $('save').addEventListener('click',()=>{savedName=$('device-name').value.trim();$('save').disabled=true});
+    for(const theme of ['dark','light']) $(theme).addEventListener('click',()=>{document.documentElement.dataset.theme=theme;for(const choice of ['dark','light']) $(choice).setAttribute('aria-pressed',String(choice===theme))});
+    for(const language of ['ru','en']) $(language).addEventListener('click',()=>{document.documentElement.lang=language;for(const choice of ['ru','en']) $(choice).setAttribute('aria-pressed',String(choice===language));for(const item of document.querySelectorAll('[data-i18n]')) item.textContent=translations[language][item.dataset.i18n]});
+    $('close').addEventListener('click',()=>{document.querySelector('.window').hidden=true;$('open').hidden=false});
+    $('open').addEventListener('click',()=>{document.querySelector('.window').hidden=false;$('open').hidden=true});
+  </script>
+</body>
+</html>
