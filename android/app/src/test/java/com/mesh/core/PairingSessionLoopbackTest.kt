@@ -144,7 +144,9 @@ class PairingSessionLoopbackTest {
                     fail("expected handshake timeout")
                 } catch (e: Exception) {
                     val elapsed = System.currentTimeMillis() - started
-                    assertTrue("elapsed=$elapsed", elapsed in 9_000..20_000)
+                    // TLS providers can end the stalled handshake shortly before the nominal
+                    // socket timeout; still reject genuinely early failures.
+                    assertTrue("elapsed=$elapsed", elapsed in 8_000..20_000)
                 }
             }
         }

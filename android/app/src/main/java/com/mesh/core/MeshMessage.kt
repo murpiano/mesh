@@ -24,7 +24,7 @@ import java.io.IOException
  */
 sealed class MeshMessage {
     val replayable: Boolean get() = this !is ExplorerMessage && this !is ClipboardMessage && this !is ControlMessage &&
-        this !is CastStart && this !is CastReady && this !is CastStop && this !is CastSettingsUpdate
+        this !is CastStart && this !is CastReady && this !is CastStop && this !is CastSettingsUpdate && this !is ShareState
     companion object {
         private const val CHAT_SEND_TAG = 0x01
         private const val HEARTBEAT_TAG = 0x02
@@ -36,6 +36,7 @@ sealed class MeshMessage {
         private const val CAST_READY_TAG = 0x08
         private const val CAST_STOP_TAG = 0x09
         private const val CAST_SETTINGS_TAG = 0x0A
+        private const val SHARE_STATE_TAG = 0x0E
 
         /**
          * 1 MiB of UTF-16 code units expands to at most 3 bytes per code unit in UTF-8 (a
@@ -70,6 +71,10 @@ sealed class MeshMessage {
                 is ExplorerMessage -> {
                     PairingProtocol.writeByte(output, 0x0B)
                     ExplorerProtocol.write(output, message.packet)
+                }
+                is ShareState -> {
+                    PairingProtocol.writeByte(output, SHARE_STATE_TAG)
+                    PairingProtocol.writeByte(output, if (message.enabled) 1 else 0)
                 }
                 is ChatSend -> {
                     PairingProtocol.writeByte(output, CHAT_SEND_TAG)
@@ -131,6 +136,7 @@ sealed class MeshMessage {
                 0x0C -> ControlMessage(ControlProtocol.read(input))
                 0x0D -> ClipboardMessage(ClipboardProtocol.read(input))
                 0x0B -> ExplorerMessage(ExplorerProtocol.read(input))
+                SHARE_STATE_TAG -> ShareState(PairingProtocol.readByte(input) == 1)
                 CHAT_SEND_TAG -> {
                     val id = PairingProtocol.readString(input)
                     val timestamp = input.readLong()
@@ -248,3 +254,6 @@ data class ChatEdit(val id: String, val text: String) : MeshMessage()
 /** Deletes an own message already seen by the peer. Same best-effort delivery caveat as
  * [ChatEdit]. */
 data class ChatDelete(val id: String) : MeshMessage()
+
+/** Sender's permission for this paired peer to browse its my-mesh folder. */
+data class ShareState(val enabled: Boolean) : MeshMessage()

@@ -1,9 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <ProjectReference Include="..\Mesh.Core\Mesh.Core.csproj" />
     <!-- The H.264 decoder that is already part of Windows, reached through managed interop.
          Bundling a decoder instead would add tens of megabytes to the single-file release. -->
     <PackageReference Include="Vortice.MediaFoundation" Version="3.8.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Resources\signature.png" />
+    <Content Include="Resources\signature-pointer.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <PropertyGroup>
     <OutputType>WinExe</OutputType>

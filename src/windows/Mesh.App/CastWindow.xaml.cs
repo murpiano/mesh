@@ -79,6 +79,22 @@ public partial class CastWindow : Window
     /// out. Safe to call from any thread.</summary>
     public void Push(CastFrame frame, bool render = true)
     {
+        if (frame.Type == CastFrameType.VideoJpeg)
+        {
+            if (render) Dispatcher.InvokeAsync(() =>
+            {
+                if (_closed) return;
+                using var stream = new System.IO.MemoryStream(frame.Payload.ToArray());
+                var source = new BitmapImage();
+                source.BeginInit(); source.CacheOption = BitmapCacheOption.OnLoad; source.StreamSource = stream;
+                source.EndInit();
+                _bitmap = new WriteableBitmap(source);
+                Picture.Source = _bitmap;
+                CenterPicture();
+                ShowState("");
+            });
+            return;
+        }
         lock (_decoder)
         {
             if (_closed) return;

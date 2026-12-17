@@ -20,5 +20,9 @@
         <SurfaceView android:id="@+id/receiverVideo" android:layout_width="match_parent"
             android:layout_height="match_parent" android:layout_gravity="center"
             android:contentDescription="Shared device screen" android:focusable="false"/>
+        <ImageView android:id="@+id/receiverJpeg" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:layout_gravity="center"
+            android:visibility="gone" android:scaleType="fitCenter"
+            android:contentDescription="Shared device screen" android:focusable="false"/>
     </FrameLayout>
 </LinearLayout>

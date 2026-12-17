@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.FileObserver
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -25,6 +26,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** The same public Mesh folder visible in the phone's normal file manager. */
 class ExplorerFragment : Fragment(R.layout.fragment_explorer) {
@@ -38,11 +42,31 @@ class ExplorerFragment : Fragment(R.layout.fragment_explorer) {
     private var store: ExplorerStore? = null
     private var endpoint: ExplorerEndpoint? = null
     private var entries = emptyList<ExplorerEntry>()
+    private var watcher: FileObserver? = null
+    private var watchedPath = ""
+    private var pendingRefresh = false
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
 
     override fun onViewCreated(view: View, state: Bundle?) {
         super.onViewCreated(view, state)
         folder = state?.getString("folder").orEmpty()
+        val peerUuid = requireArguments().getString("peerUuid").orEmpty()
+        view.findViewById<TextView>(R.id.localFolderName).text =
+            "../" + SharedFolder.folderName((requireActivity() as MainActivity).deviceName)
+        val shareButton = view.findViewById<Switch>(R.id.shareFolderButton)
+        fun updateShareButton() {
+            shareButton.isChecked = (requireActivity() as MainActivity).sharingEnabled(peerUuid)
+        }
+        updateShareButton()
+        shareButton.setOnClickListener {
+            try {
+                val host = requireActivity() as MainActivity
+                host.setSharing(peerUuid, shareButton.isChecked)
+            } catch (e: Exception) {
+                updateShareButton()
+                Toast.makeText(requireContext(), e.message ?: "Cannot change sharing", Toast.LENGTH_SHORT).show()
+            }
+        }
         view.findViewById<Button>(R.id.explorerPermission).setOnClickListener {
             if (Build.VERSION.SDK_INT >= 30)
                 startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
@@ -69,10 +93,19 @@ class ExplorerFragment : Fragment(R.layout.fragment_explorer) {
         }
     }
     override fun onResume() { super.onResume(); refresh() }
+    fun onDeviceNameChanged() {
+        view?.findViewById<TextView>(R.id.localFolderName)?.text =
+            "../" + SharedFolder.folderName((requireActivity() as MainActivity).deviceName)
+        watcher?.stopWatching(); watcher = null; watchedPath = ""
+        store?.close(); store = null; endpoint = null
+        folder = ""
+        refresh()
+    }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("folder", folder); super.onSaveInstanceState(outState)
     }
     override fun onDestroyView() {
+        watcher?.stopWatching(); watcher = null; watchedPath = ""
         store?.close(); store = null; endpoint = null
         super.onDestroyView()
     }
@@ -82,8 +115,9 @@ class ExplorerFragment : Fragment(R.layout.fragment_explorer) {
             val uri = FileProvider.getUriForFile(requireContext(), "${requireContext().packageName}.files", File(entry.path))
             val extension = entry.name.substringAfterLast('.', "").lowercase()
             val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "*/*"
-            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(if (mime == "*/*") Intent.createChooser(intent, "Open with") else intent)
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(requireContext(), "Нет приложения для открытия файла", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
@@ -97,7 +131,7 @@ class ExplorerFragment : Fragment(R.layout.fragment_explorer) {
         if (!allowed) { entries = emptyList(); showEntries("Allow file access to open Shared."); return }
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val shared = withContext(Dispatchers.IO) { SharedFolder.openVisible(Environment.getExternalStorageDirectory()) }
+                val shared = withContext(Dispatchers.IO) { SharedFolder.openVisible(Environment.getExternalStorageDirectory(), (requireActivity() as MainActivity).deviceName) }
                 root = shared
                 if (folder != shared.path && !folder.startsWith(shared.path + File.separator)) folder = shared.path
                 if (endpoint == null) {
@@ -107,10 +141,28 @@ class ExplorerFragment : Fragment(R.layout.fragment_explorer) {
                 }
                 val result = ExplorerFiles.list(endpoint!!, folder)
                 folder = result.path; entries = result.entries
+                watchFolder(folder)
                 showEntries(if (entries.isEmpty()) "Folder is empty." else "")
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { entries = emptyList(); showEntries(e.message ?: "Cannot open Shared.") }
         }
+    }
+    @Suppress("DEPRECATION")
+    private fun watchFolder(path: String) {
+        if (watchedPath == path) return
+        watcher?.stopWatching()
+        watchedPath = path
+        watcher = object : FileObserver(path, FileObserver.CREATE or FileObserver.DELETE or
+            FileObserver.MOVED_FROM or FileObserver.MOVED_TO or FileObserver.CLOSE_WRITE or FileObserver.ATTRIB) {
+            override fun onEvent(event: Int, filename: String?) {
+                val target = view ?: return
+                target.post {
+                    if (pendingRefresh) return@post
+                    pendingRefresh = true
+                    target.postDelayed({ pendingRefresh = false; if (view === target) refresh() }, 250)
+                }
+            }
+        }.also { it.startWatching() }
     }
     private fun showEntries(message: String) {
         val view = view ?: return
@@ -126,13 +178,16 @@ class ExplorerFragment : Fragment(R.layout.fragment_explorer) {
                 val row = recycled as? LinearLayout ?: LinearLayout(requireContext()).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     val pad = (16 * resources.displayMetrics.density).toInt()
-                    setPadding(pad, pad, pad, pad)
-                    addView(TextView(context).apply { textSize = 23f; setTextColor(context.getColor(R.color.text_secondary)) },
-                        LinearLayout.LayoutParams((42 * resources.displayMetrics.density).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT))
-                    addView(TextView(context).apply { textSize = 16f; setTextColor(context.getColor(R.color.text_primary)); maxLines = 1 })
+                    val vertical = (8 * resources.displayMetrics.density).toInt()
+                    setPadding(pad, vertical, pad, vertical)
+                    addView(TextView(context).apply { textSize = 14f; setTextColor(context.getColor(R.color.text_primary)); maxLines = 1 },
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(TextView(context).apply { textSize = 12f; setTextColor(context.getColor(R.color.text_secondary)) },
+                        LinearLayout.LayoutParams((120 * resources.displayMetrics.density).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT))
                 }
-                (row.getChildAt(0) as TextView).text = if (item == "..") "←" else if ((item as ExplorerEntry).directory) "▣" else "▤"
-                (row.getChildAt(1) as TextView).text = if (item == "..") "Back" else (item as ExplorerEntry).name
+                (row.getChildAt(0) as TextView).text = if (item == "..") "Back" else (item as ExplorerEntry).name
+                (row.getChildAt(1) as TextView).text = if (item == "..") "" else
+                    SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date((item as ExplorerEntry).modified))
                 return row
             }
         }

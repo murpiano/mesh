@@ -8,6 +8,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import android.net.Network
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.Closeable
@@ -174,9 +175,10 @@ class PairingSession private constructor(
             identity: Pair<X509Certificate, PrivateKey>,
             ip: String,
             port: Int,
-            tlsProtocols: Array<String>? = null
+            tlsProtocols: Array<String>? = null,
+            network: Network? = null
         ): PairingSession = withContext(Dispatchers.IO) {
-            val rawSocket = Socket()
+            val rawSocket = network?.socketFactory?.createSocket() ?: Socket()
             try {
                 rawSocket.connect(InetSocketAddress(ip, port), NETWORK_TIMEOUT_MS)
                 val socket = buildSslContext(identity).socketFactory

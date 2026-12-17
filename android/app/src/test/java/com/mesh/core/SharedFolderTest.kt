@@ -8,11 +8,49 @@ import java.io.IOException
 import java.nio.file.Files
 
 class SharedFolderTest {
+    @Test fun `renaming device preserves visible shared files`() {
+        val storage = Files.createTempDirectory("mesh-device-name-").toFile()
+        try {
+            val first = SharedFolder.openVisible(storage, "Phone")
+            File(first, "note.txt").writeText("kept")
+            val renamed = SharedFolder.openVisible(storage, "Xiaomi 14", "Phone")
+            assertEquals("mesh-Xiaomi 14", renamed.name)
+            assertEquals("kept", File(renamed, "note.txt").readText())
+            assertFalse(first.exists())
+        } finally { storage.deleteRecursively() }
+    }
+
+    @Test fun `renaming into existing named folder keeps both versions`() {
+        val storage = Files.createTempDirectory("mesh-name-collision-").toFile()
+        try {
+            val old = SharedFolder.openVisible(storage, "Old")
+            File(old, "note.txt").writeText("old")
+            val target = File(storage, "mesh-New").apply { mkdir() }
+            File(target, "note.txt").writeText("new")
+            SharedFolder.openVisible(storage, "New", "Old")
+            assertEquals("new", File(target, "note.txt").readText())
+            assertEquals("old", File(target, "note.txt (from previous 1)").readText())
+        } finally { storage.deleteRecursively() }
+    }
+    @Test fun `existing Mesh files migrate without replacing my-mesh files`() {
+        val storage = Files.createTempDirectory("mesh-migrate-").toFile()
+        try {
+            val old = File(storage, "Mesh").apply { mkdir() }
+            File(old, "note.txt").writeText("old")
+            val current = File(storage, "my-mesh").apply { mkdir() }
+            File(current, "note.txt").writeText("current")
+            SharedFolder.openVisible(storage)
+            assertEquals("current", File(current, "note.txt").readText())
+            assertEquals("old", File(current, "note.txt (from Mesh 1)").readText())
+            assertFalse(old.exists())
+        } finally { storage.deleteRecursively() }
+    }
+
     @Test fun `visible Mesh folder is shared but parent files stay outside remote store`() = runBlocking {
         val storage = Files.createTempDirectory("mesh-visible-").toFile()
         try {
             val root = SharedFolder.openVisible(storage)
-            assertEquals(File(storage, "Mesh").canonicalFile, root)
+            assertEquals(File(storage, "my-mesh").canonicalFile, root)
             File(storage, "private.txt").writeText("private")
             val store = ExplorerStore(listOf(root))
             try {

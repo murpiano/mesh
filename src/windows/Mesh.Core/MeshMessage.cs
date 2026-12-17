@@ -16,6 +16,7 @@ public abstract class MeshMessage
     private const byte CastStopTag = 0x09;
     private const byte CastSettingsTag = 0x0A;
     private const byte ControlTag = 0x0C;
+    private const byte ShareStateTag = 0x0E;
 
     /// <summary>Whether a message that could not be sent is worth sending later, once the link is
     /// back. False for anything whose meaning depends on the moment it was sent.</summary>
@@ -69,6 +70,10 @@ public abstract class MeshMessage
                     await ControlProtocol.WriteAsync(packet, control.Packet);
                     await stream.WriteAsync(packet.ToArray());
                 }
+                break;
+            case ShareStateMessage share:
+                await PairingProtocol.WriteByteAsync(stream, ShareStateTag);
+                await PairingProtocol.WriteByteAsync(stream, share.Enabled ? (byte)1 : (byte)0);
                 break;
             case ChatSendMessage send:
                 await PairingProtocol.WriteByteAsync(stream, ChatSendTag);
@@ -140,6 +145,7 @@ public abstract class MeshMessage
             0x0D => new ClipboardMessage(await ClipboardProtocol.ReadAsync(stream)),
             0x0B => new ExplorerMessage(await ExplorerProtocol.ReadAsync(stream)),
             ControlTag => new ControlMessage(await ControlProtocol.ReadAsync(stream)),
+            ShareStateTag => new ShareStateMessage(await PairingProtocol.ReadByteAsync(stream) == 1),
             ChatSendTag => await ReadChatSendAsync(stream),
             HeartbeatTag => new HeartbeatMessage(),
             GoodbyeTag => new GoodbyeMessage(),
@@ -327,3 +333,10 @@ public sealed class HeartbeatMessage : MeshMessage;
 /// <summary>Sent once, right before an intentional (user-initiated) disconnect, so the peer
 /// stops its own reconnect loop too instead of dialing back in a few seconds/minutes later.</summary>
 public sealed class GoodbyeMessage : MeshMessage;
+
+/// <summary>Whether this peer may browse the sender's own my-mesh folder.</summary>
+public sealed class ShareStateMessage(bool enabled) : MeshMessage
+{
+    public override bool Replayable => false;
+    public bool Enabled { get; } = enabled;
+}

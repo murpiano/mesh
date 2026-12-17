@@ -26,6 +26,6 @@
             android:layout_height="48dp" android:layout_weight="1" android:singleLine="true"
             android:textSize="16sp" android:hint="Type on PC"/>
         <Button android:id="@+id/remoteSend" android:layout_width="wrap_content"
-            android:layout_height="48dp" android:text="Send" android:textAllCaps="false"/>
+            android:layout_height="48dp" android:text="@string/send" android:textAllCaps="false"/>
     </LinearLayout>
 </LinearLayout>

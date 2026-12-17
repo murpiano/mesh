@@ -6,16 +6,16 @@
    <Setter Property="BorderThickness" Value="1"/>
    <Setter Property="BorderBrush" Value="Transparent"/>
    <Style.Triggers>
-    <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{StaticResource BgHeader}"/></Trigger>
-    <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{StaticResource TextSecondary}"/></Trigger>
+    <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{DynamicResource BgHeader}"/></Trigger>
+    <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource TextSecondary}"/></Trigger>
    </Style.Triggers>
   </Style>
  </UserControl.Resources>
  <Grid Margin="12">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <WrapPanel>
-   <RadioButton x:Name="RemoteChoice" Content="Shared folder" IsChecked="True" Foreground="{StaticResource TextPrimary}" Margin="4,8,16,8" Checked="SourceChanged"/>
-   <RadioButton x:Name="LocalChoice" Content="This PC" Foreground="{StaticResource TextPrimary}" Margin="4,8" Checked="SourceChanged"/>
+   <RadioButton x:Name="RemoteChoice" Content="Shared folder" IsChecked="True" Foreground="{DynamicResource TextPrimary}" Margin="4,8,16,8" Checked="SourceChanged"/>
+   <RadioButton x:Name="LocalChoice" Content="This PC" Foreground="{DynamicResource TextPrimary}" Margin="4,8" Checked="SourceChanged"/>
   </WrapPanel>
   <Grid Grid.Row="1" Margin="0,0,0,8">
    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -43,17 +43,17 @@
     <DataTemplate>
      <Grid Margin="6,8">
       <Grid.ColumnDefinitions><ColumnDefinition Width="52"/><ColumnDefinition/><ColumnDefinition Width="90"/></Grid.ColumnDefinitions>
-      <TextBlock Text="{Binding Kind}" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" FontSize="11"/>
-      <StackPanel Grid.Column="1"><TextBlock Text="{Binding Entry.Name}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextPrimary}" FontSize="14"/>
-       <TextBlock Text="{Binding Modified}" Foreground="{StaticResource TextSecondary}" FontSize="11"/></StackPanel>
-      <TextBlock Grid.Column="2" Text="{Binding Size}" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+      <TextBlock Text="{Binding Kind}" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" FontSize="11"/>
+      <StackPanel Grid.Column="1"><TextBlock Text="{Binding Entry.Name}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextPrimary}" FontSize="14"/>
+       <TextBlock Text="{Binding Modified}" Foreground="{DynamicResource TextSecondary}" FontSize="11"/></StackPanel>
+      <TextBlock Grid.Column="2" Text="{Binding Size}" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
      </Grid>
     </DataTemplate>
    </ListBox.ItemTemplate>
   </ListBox>
   <DockPanel Grid.Row="4" Margin="0,8,0,0">
    <Button x:Name="CancelButton" DockPanel.Dock="Right" Content="Cancel" Visibility="Collapsed" Style="{StaticResource TextButton}" Click="CancelClicked"/>
-   <TextBlock x:Name="StatusText" Text="Connect to a device to browse files." Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+   <TextBlock x:Name="StatusText" Text="Connect to a device to browse files." Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" VerticalAlignment="Center"/>
   </DockPanel>
  </Grid>
 </UserControl>

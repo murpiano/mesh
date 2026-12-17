@@ -1,4 +1,5 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:orientation="horizontal"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -16,7 +17,7 @@
             android:id="@+id/statusDot"
             android:layout_width="14dp"
             android:layout_height="14dp"
-            android:layout_gravity="center"/>
+            android:layout_gravity="start|center_vertical"/>
     </FrameLayout>
 
     <LinearLayout
@@ -40,54 +41,24 @@
         android:visibility="gone"/>
     </LinearLayout>
 
-    <ImageButton
+    <ImageView
         android:id="@+id/deviceCastButton"
         android:layout_width="48dp"
         android:layout_height="48dp"
-        android:background="@drawable/ripple_rounded"
         android:src="@drawable/ic_cast_white"
-        android:contentDescription="Cast to device"
+        app:tint="@color/text_secondary"
+        android:padding="12dp"
+        android:contentDescription="Casting available"
         android:visibility="gone"/>
-
-    <!-- The transparent padding is the point: the switch is small, so taps land around it as
-         often as on it, and every one of those used to open the device page instead. -->
-    <FrameLayout
-        android:id="@+id/connectToggle"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
-        android:paddingTop="10dp"
-        android:paddingBottom="10dp"
-        android:clickable="true"
-        android:focusable="true">
-
-        <FrameLayout
-            android:id="@+id/toggleTrack"
-            android:layout_width="38dp"
-            android:layout_height="20dp"
-            android:background="@drawable/toggle_track_off">
-
-            <TextView
-                android:id="@+id/toggleMark"
-                android:layout_width="16dp"
-                android:layout_height="16dp"
-                android:layout_gravity="start|center_vertical"
-                android:layout_marginStart="2dp"
-                android:layout_marginEnd="2dp"
-                android:background="@drawable/toggle_knob"
-                android:gravity="center"
-                android:text="0"
-                android:textSize="11sp"
-                android:textStyle="bold"
-                android:textColor="@color/bg_screen"/>
-        </FrameLayout>
-    </FrameLayout>
 
     <TextView
         android:id="@+id/stateText"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:minHeight="48dp"
+        android:gravity="center_vertical"
+        android:maxLines="1"
+        android:ellipsize="end"
         android:textSize="14sp"
         android:textColor="@color/text_secondary"/>
 </LinearLayout>

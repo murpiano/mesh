@@ -11,13 +11,13 @@ class CastDeviceRowTest {
         assertEquals("Available", row.stateLabel)
         assertEquals("Connecting", row.copy(isConnecting = true).stateLabel)
         assertEquals("Connected", row.copy(isConnectedNow = true).stateLabel)
-        assertTrue(row.copy(isConnecting = true).isSwitchOn)
+        assertTrue(row.hasCastOption)
         assertFalse(row.isPaired)
         assertFalse(row.supportsCast)
     }
     @Test fun `Mesh state and capabilities remain separate`() {
         val row = DeviceRow("peer", "PC", true, false, false, false, "", 0)
-        assertEquals("", row.stateLabel)
+        assertEquals("Available", row.stateLabel)
         assertEquals("Trusted", row.copy(isPaired = true).stateLabel)
         assertNull(row.googleCastRouteId)
     }

@@ -10,6 +10,13 @@ import android.widget.RadioGroup
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Spinner
+import android.widget.ArrayAdapter
+import android.widget.AdapterView
+import android.view.Gravity
+import android.view.ViewGroup
+import android.content.Intent
+import android.provider.Settings
 import androidx.fragment.app.Fragment
 import com.mesh.R
 import com.mesh.core.CastMonitor
@@ -30,8 +37,14 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls) {
     companion object {
         private const val ARG_PEER_UUID = "peerUuid"
 
-        fun newInstance(peerUuid: String): CastControlsFragment = CastControlsFragment().apply {
-            arguments = Bundle().apply { putString(ARG_PEER_UUID, peerUuid) }
+        fun newInstance(peerUuid: String, peerName: String, googleRoute: String? = null,
+            systemRoute: String? = null): CastControlsFragment = CastControlsFragment().apply {
+            arguments = Bundle().apply {
+                putString(ARG_PEER_UUID, peerUuid)
+                putString("peerName", peerName)
+                putString("googleRoute", googleRoute)
+                putString("systemRoute", systemRoute)
+            }
         }
     }
 
@@ -45,6 +58,14 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls) {
     private var qualitySlider: SeekBar? = null
     private var audioSwitch: Switch? = null
     private var placementGroup: RadioGroup? = null
+    private var technology: Spinner? = null
+    private var chosenTechnology = 0
+    private val castNames = listOf("Mesh screen", "Google Cast", "Miracast")
+    private fun available(index: Int): Boolean = when (index) {
+        0 -> mainActivity.peerSupportsCast(peerUuid) && mainActivity.isActivePeer(peerUuid)
+        1 -> arguments?.getString("googleRoute") != null
+        else -> arguments?.getString("systemRoute") != null
+    }
 
     // Set while a record from the other device is being rendered, so the listeners below do not
     // mistake it for the user moving a control and send it straight back.
@@ -59,9 +80,39 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls) {
         qualitySlider = view.findViewById(R.id.castQualitySlider)
         audioSwitch = view.findViewById(R.id.castAudioSwitch)
         placementGroup = view.findViewById(R.id.castPlacementGroup)
+        technology = view.findViewById<Spinner>(R.id.castTechnology).also { spinner ->
+            spinner.adapter = object : ArrayAdapter<String>(requireContext(), android.R.layout.simple_spinner_item, castNames) {
+                private fun item(position: Int, old: View?): View =
+                    (old as? TextView ?: TextView(context)).apply {
+                        text = castNames[position]
+                        textSize = 15f
+                        gravity = Gravity.CENTER
+                        minHeight = (52 * resources.displayMetrics.density).toInt()
+                        setTextColor(context.getColor(if (available(position)) R.color.text_primary else R.color.text_secondary))
+                        setBackgroundColor(context.getColor(R.color.bg_card))
+                    }
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View = item(position, convertView)
+                override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View = item(position, convertView)
+            }
+            chosenTechnology = castNames.indices.firstOrNull(::available) ?: 0
+            spinner.setSelection(chosenTechnology)
+            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, selected: View?, index: Int, id: Long) {
+                    chosenTechnology = index; render()
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
 
         toggleButton?.setOnClickListener {
-            if (mainActivity.isCasting(peerUuid)) mainActivity.stopCast() else mainActivity.startCast(peerUuid)
+            when (chosenTechnology) {
+                0 -> if (mainActivity.isCasting(peerUuid)) mainActivity.stopCast() else mainActivity.startCast(peerUuid)
+                1 -> arguments?.getString("googleRoute")?.let { mainActivity.googleCast?.open(it) }
+                2 -> arguments?.getString("systemRoute")?.let { route ->
+                    runCatching { SystemVideoRoutes(requireContext()) {}.select(route) }
+                        .onFailure { startActivity(Intent(Settings.ACTION_CAST_SETTINGS)) }
+                }
+            }
         }
 
         qualitySlider?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -90,12 +141,27 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls) {
         qualitySlider = null
         audioSwitch = null
         placementGroup = null
+        technology = null
     }
 
     /** Redraws every control from the settings record both devices last agreed on. Called when
      * a cast starts or stops and whenever a change arrives from the other device. */
     fun render() {
         if (stateText == null) return
+        technology?.adapter?.let { (it as? android.widget.BaseAdapter)?.notifyDataSetChanged() }
+        if (!available(chosenTechnology)) {
+            stateText?.text = "This device does not support ${castNames[chosenTechnology]}."
+            toggleButton?.visibility = View.GONE
+            settingsGroup?.visibility = View.GONE
+            return
+        }
+        toggleButton?.visibility = View.VISIBLE
+        if (chosenTechnology != 0) {
+            stateText?.text = "${castNames[chosenTechnology]} is available on ${arguments?.getString("peerName")}."
+            toggleButton?.text = if (chosenTechnology == 1) "Start Google Cast" else "Open wireless display"
+            settingsGroup?.visibility = View.GONE
+            return
+        }
         val casting = mainActivity.isCasting(peerUuid)
         val settings = current()
 

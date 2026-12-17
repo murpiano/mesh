@@ -19,6 +19,8 @@ public class DiscoveredDevice
     public bool SupportsSharedFolder { get; set; }
     public bool SupportsClipboard { get; set; }
     public bool SupportsRemoteControl { get; set; }
+    public bool SupportsJpeg { get; set; }
+    public bool SupportsShareState { get; set; }
 }
 
 /// <summary>Raised/reported when mDNS cannot be used (no interface, socket blocked, ...).</summary>
@@ -97,6 +99,8 @@ public class MeshDiscovery : IDisposable
             profile.AddProperty("shared", "1");
             profile.AddProperty("clipboard", "1");
             profile.AddProperty("control", "1");
+            profile.AddProperty("jpeg", "1");
+            profile.AddProperty("share-state", "1");
 
             _discovery!.Advertise(profile);
             EnsureStarted();
@@ -108,6 +112,16 @@ public class MeshDiscovery : IDisposable
         {
             throw new MeshDiscoveryException("mDNS advertise failed.", ex);
         }
+    }
+
+    public void UpdateAdvertisement(string uuid, string name, string platform, int port)
+    {
+        if (_profile != null)
+        {
+            _discovery?.Unadvertise(_profile);
+            _profile = null;
+        }
+        Advertise(uuid, name, platform, port);
     }
 
     /// <summary>
@@ -214,7 +228,7 @@ public class MeshDiscovery : IDisposable
                     if (_queriedHosts.Add(target)) hostsToQuery.Add(srv.Target);
                     continue;
                 }
-                var signature = $"{uuid}|{ip}|{srv.Port}|{props.GetValueOrDefault(CastTxtKey)}|{props.GetValueOrDefault("explorer")}|{props.GetValueOrDefault("shared")}|{props.GetValueOrDefault("clipboard")}|{props.GetValueOrDefault("control")}";
+                var signature = $"{uuid}|{ip}|{srv.Port}|{props.GetValueOrDefault("name")}|{props.GetValueOrDefault(CastTxtKey)}|{props.GetValueOrDefault("explorer")}|{props.GetValueOrDefault("shared")}|{props.GetValueOrDefault("clipboard")}|{props.GetValueOrDefault("control")}|{props.GetValueOrDefault("jpeg")}|{props.GetValueOrDefault("share-state")}";
                 if (_emitted.TryGetValue(instance, out var prev) && prev == signature) continue;
                 _emitted[instance] = signature;
                 toEmit.Add(new DiscoveredDevice
@@ -228,7 +242,9 @@ public class MeshDiscovery : IDisposable
                     SupportsExplorer = props.GetValueOrDefault("explorer") == "1",
                     SupportsSharedFolder = props.GetValueOrDefault("shared") == "1",
                     SupportsClipboard = props.GetValueOrDefault("clipboard") == "1",
-                    SupportsRemoteControl = props.GetValueOrDefault("control") == "1"
+                    SupportsRemoteControl = props.GetValueOrDefault("control") == "1",
+                    SupportsJpeg = props.GetValueOrDefault("jpeg") == "1",
+                    SupportsShareState = props.GetValueOrDefault("share-state") == "1"
                 });
             }
         }

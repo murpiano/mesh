@@ -1,0 +1,33 @@
+<resources>
+    <string name="settings">Настройки</string>
+    <string name="device_name">Имя устройства</string>
+    <string name="device_name_upper">ИМЯ УСТРОЙСТВА</string>
+    <string name="save">Сохранить</string>
+    <string name="saved">Сохранено ✓</string>
+    <string name="language">Язык</string>
+    <string name="theme">Тема</string>
+    <string name="dark">Тёмная</string>
+    <string name="light">Светлая</string>
+    <string name="close">Закрыть</string>
+    <string name="blacklist">Чёрный список</string>
+    <string name="no_blocked_devices">Нет заблокированных устройств.</string>
+    <string name="chat">чат</string>
+    <string name="shared">общая папка</string>
+    <string name="cast">трансляция</string>
+    <string name="name">Имя</string>
+    <string name="modified">Дата изменения</string>
+    <string name="share">Расшарить</string>
+    <string name="cast_this_screen">Транслировать экран</string>
+    <string name="allow_file_access">Разрешить доступ к файлам</string>
+    <string name="get_clipboard">Получить буфер</string>
+    <string name="send">Отправить</string>
+    <string name="devices">Устройства</string>
+    <string name="available">Доступно</string>
+    <string name="connected">Подключено</string>
+    <string name="trusted">Сопряжено</string>
+    <string name="connecting">Подключение</string>
+    <string name="vpn_blocks_local_network">VPN блокирует доступ Mesh к локальной сети. Исключите Mesh Dev из VPN или разрешите доступ к локальной сети.</string>
+    <string name="select_status">выбрать статус</string>
+    <string name="status">Статус</string>
+    <string name="state">Состояние</string>
+</resources>

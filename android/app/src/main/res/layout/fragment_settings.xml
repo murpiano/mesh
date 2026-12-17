@@ -1,73 +1,94 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:orientation="vertical"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@color/bg_screen">
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/bg_header"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="20dp"
-        android:paddingEnd="20dp"
-        android:paddingTop="16dp"
-        android:paddingBottom="16dp">
-
-        <TextView
-            android:id="@+id/meshTitle"
-            android:background="@drawable/ripple_rounded"
-            android:padding="6dp"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Mesh"
-            android:textColor="@color/text_primary"
-            android:textSize="26sp"
-            android:textStyle="bold"/>
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Settings"
-            android:textColor="@color/text_secondary"
-            android:textSize="22sp"/>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:fillViewport="true" android:clipToOutline="true"
+    android:background="@drawable/card_background">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="56dp"
+            android:background="@color/bg_header" android:gravity="center_vertical"
+            android:paddingHorizontal="20dp">
+            <TextView android:id="@+id/meshTitle" android:layout_width="0dp"
+                android:layout_height="wrap_content" android:layout_weight="1"
+                android:text="@string/settings" android:textSize="18sp" android:textStyle="bold"
+                android:textColor="@color/text_primary" android:background="@drawable/ripple_rounded"/>
+            <TextView android:id="@+id/settingsTitle" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="×" android:textSize="22sp"
+                android:textStyle="bold" android:textColor="@color/text_primary"/>
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_margin="16dp" android:background="@drawable/card_background"
+            android:orientation="vertical" android:padding="20dp">
+            <TextView android:id="@+id/deviceNameLabel" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="@string/device_name" android:textSize="12sp"
+                android:textStyle="bold" android:textColor="@color/text_primary"
+                android:labelFor="@id/deviceNameInput"/>
+            <EditText android:id="@+id/deviceNameInput" android:layout_width="match_parent"
+                android:layout_height="48dp" android:layout_marginTop="8dp" android:singleLine="true"
+                android:maxLength="64" android:inputType="textCapSentences" android:textSize="14sp"
+                android:textColor="@color/text_primary" android:hint="Device name"/>
+            <Button android:id="@+id/saveDeviceNameButton" style="@style/SettingsAction" android:layout_width="wrap_content"
+                android:layout_height="40dp" android:layout_marginTop="8dp" android:text="@string/save"
+                android:textSize="12sp" android:textAllCaps="false"/>
+            <TextView android:id="@+id/deviceNameFeedback" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                android:textSize="12sp" android:textColor="@color/status_online"
+                android:visibility="gone" android:accessibilityLiveRegion="polite"/>
+            <View android:layout_width="match_parent" android:layout_height="1dp"
+                android:layout_marginTop="20dp" android:layout_marginBottom="18dp"
+                android:background="@color/divider"/>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="top">
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1" android:orientation="vertical">
+                    <TextView android:id="@+id/languageLabel" android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" android:text="@string/language" android:textSize="12sp"
+                        android:textStyle="bold" android:textColor="@color/text_primary"/>
+                    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp" android:orientation="horizontal">
+                        <Button android:id="@+id/languageRu" style="@style/SettingsChoice"
+                            android:text="RU"/>
+                        <Button android:id="@+id/languageEn" style="@style/SettingsChoice"
+                            android:text="ENG" android:layout_marginStart="6dp"/>
+                    </LinearLayout>
+                </LinearLayout>
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:orientation="vertical" android:gravity="end">
+                    <TextView android:id="@+id/themeLabel" android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" android:text="@string/theme" android:textSize="12sp"
+                        android:textStyle="bold" android:textColor="@color/text_primary"/>
+                    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp" android:orientation="horizontal">
+                        <Button android:id="@+id/themeDark" style="@style/SettingsChoice"
+                            android:text="@string/dark"/>
+                        <Button android:id="@+id/themeLight" style="@style/SettingsChoice"
+                            android:text="@string/light" android:layout_marginStart="6dp"/>
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+            <View android:layout_width="match_parent" android:layout_height="1dp"
+                android:layout_marginTop="20dp" android:layout_marginBottom="14dp"
+                android:background="@color/divider"/>
+            <TextView android:id="@+id/blacklistTitle" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="@string/blacklist" android:textSize="12sp"
+                android:textStyle="bold" android:textColor="@color/text_primary"/>
+            <TextView android:id="@+id/noBlockedDevicesText" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="8dp"
+                android:text="@string/no_blocked_devices" android:textColor="@color/text_secondary"
+                android:textSize="13sp"/>
+            <ListView android:id="@+id/blockedListView" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:divider="@color/divider"
+                android:dividerHeight="1dp"/>
+            <View android:layout_width="match_parent" android:layout_height="1dp"
+                android:layout_marginTop="20dp" android:layout_marginBottom="14dp"
+                android:background="@color/divider"/>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="44dp"
+                android:gravity="center_vertical" android:orientation="horizontal">
+                <WebView android:id="@+id/authorshipBadge" android:layout_width="190dp"
+                    android:layout_height="44dp" android:background="@android:color/transparent"/>
+                <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
+                <Button android:id="@+id/closeSettings" style="@style/SettingsChoice"
+                    android:text="@string/close"/>
+            </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:layout_margin="16dp"
-        android:background="@drawable/card_background"
-        android:orientation="vertical"
-        android:padding="16dp">
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:text="Blacklist"
-            android:textColor="@color/text_primary"
-            android:textStyle="bold"
-            android:textSize="17sp"
-            android:layout_marginBottom="12dp"/>
-
-        <TextView
-            android:id="@+id/noBlockedDevicesText"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="No blocked devices."
-            android:textColor="@color/text_secondary"
-            android:textSize="14sp"/>
-
-        <ListView
-            android:id="@+id/blockedListView"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:divider="@color/divider"
-            android:dividerHeight="1dp"/>
-    </LinearLayout>
-</LinearLayout>
+</ScrollView>

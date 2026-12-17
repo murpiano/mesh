@@ -35,7 +35,8 @@ public sealed class CastChannel : IDisposable
     /// <paramref name="onMainPort"/> says that <paramref name="port"/> is the one the device takes
     /// sessions on, so the connection has to announce what it is.</summary>
     public static async Task<CastChannel> ConnectAsync(X509Certificate2 identity, string ip, int port,
-        string token, CancellationToken ct = default, bool onMainPort = false)
+        string token, CancellationToken ct = default, bool onMainPort = false,
+        string? expectedFingerprint = null)
     {
         var client = new TcpClient();
         SslStream? stream = null;
@@ -50,6 +51,13 @@ public sealed class CastChannel : IDisposable
                 ApplicationProtocols = onMainPort
                     ? new List<SslApplicationProtocol> { MeshProtocol.ChannelAlpn } : null
             }, ct).WaitAsync(HandshakeTimeout, ct);
+            if (expectedFingerprint != null)
+            {
+                var peer = stream.RemoteCertificate as X509Certificate2 ??
+                    new X509Certificate2(stream.RemoteCertificate!);
+                if (IdentityStore.Fingerprint(peer) != expectedFingerprint)
+                    throw new IOException("Cast receiver certificate changed. Pair the device again.");
+            }
             await PairingProtocol.WriteStringAsync(stream, token);
             await stream.FlushAsync(ct);
             return new CastChannel(client, stream);

@@ -5,7 +5,6 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.provider.Settings
 import android.os.Bundle
-import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -13,7 +12,7 @@ import android.widget.BaseAdapter
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.ListView
 import android.widget.TextView
 import androidx.fragment.app.Fragment
@@ -56,13 +55,10 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
         view.findViewById<View>(R.id.googleCastDiscovery).visibility = View.GONE
         view.findViewById<View>(R.id.systemCastButton).visibility = View.GONE
 
-        // The "Status" column (header + every row's dot) is exactly as wide as the word
-        // "Devices" in the (now centered) card title above it, so the header never wraps and the
-        // whole first column lines up under that word. Measured from the title's PAINT, not its
-        // View width — the title View itself spans the whole card now that it's centered.
-        val devicesTitle = view.findViewById<TextView>(R.id.devicesTitle)
+        // Size the status column to its own heading, leaving space for long device names.
         val statusHeaderColumn = view.findViewById<TextView>(R.id.statusHeaderColumn)
-        val width = devicesTitle.paint.measureText(devicesTitle.text.toString()).toInt()
+        val width = statusHeaderColumn.paint.measureText(statusHeaderColumn.text.toString()).toInt() +
+            (8 * resources.displayMetrics.density).toInt()
         if (width > 0) {
             statusHeaderColumn.layoutParams = statusHeaderColumn.layoutParams.apply { this.width = width }
             adapter.columnWidthPx = width
@@ -71,7 +67,10 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
         // The State column is as wide as the longest word it can hold, so every row's switch
         // sits exactly under the one above it instead of shifting with the word beside it.
         val sample = LayoutInflater.from(view.context).inflate(R.layout.item_device_row, list, false)
-        val stateWidth = sample.findViewById<TextView>(R.id.stateText).paint.measureText("Connecting").toInt()
+        val stateSample = sample.findViewById<TextView>(R.id.stateText)
+        val stateWidth = listOf(R.string.available, R.string.connected, R.string.trusted,
+            R.string.connecting, R.string.state).maxOf { stateSample.paint.measureText(getString(it) + "  ▾").toInt() } +
+            (4 * resources.displayMetrics.density).toInt()
         if (stateWidth > 0) {
             adapter.stateWidthPx = stateWidth
             val stateHeader = view.findViewById<TextView>(R.id.stateHeaderColumn)
@@ -168,6 +167,7 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
     }
 
     fun renderDeviceList() {
+        if (!::adapter.isInitialized) return
         val rows = mainActivity.displayDeviceRows.toMutableList()
         for (route in systemVideoRoutes?.list().orEmpty()) {
             val index = rows.indexOfFirst { it.isTelevision && it.name.equals(route.name, ignoreCase = true) }
@@ -184,7 +184,8 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
         view?.findViewById<TextView>(R.id.connectionIssueText)?.apply {
             val issue = mainActivity.statusMessage
             text = issue
-            visibility = if (issue.startsWith("Connection failed") || issue.startsWith("Pairing failed") ||
+            visibility = if (issue == getString(R.string.vpn_blocks_local_network) ||
+                issue.startsWith("Connection failed") || issue.startsWith("Pairing failed") ||
                 issue.startsWith("Startup failed") || issue.startsWith("Device address unavailable"))
                 View.VISIBLE else View.GONE
         }
@@ -231,7 +232,14 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
                 text = if (row.isSystemCastOnly) "Wireless display" else "Google Cast"
             }
             val stateText = view.findViewById<TextView>(R.id.stateText)
-            stateText.text = row.stateLabel
+            val localizedState = when (row.stateLabel) {
+                "Available" -> mainActivity.getString(R.string.available)
+                "Connected" -> mainActivity.getString(R.string.connected)
+                "Trusted" -> mainActivity.getString(R.string.trusted)
+                "Connecting" -> mainActivity.getString(R.string.connecting)
+                else -> row.stateLabel
+            }
+            stateText.text = "$localizedState  ▾"
             if (stateWidthPx > 0) {
                 stateText.layoutParams = stateText.layoutParams.apply { width = stateWidthPx }
             }
@@ -241,63 +249,44 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
                 val column = view.findViewById<FrameLayout>(R.id.statusColumn)
                 column.layoutParams = column.layoutParams.apply { width = columnWidthPx }
             }
-            // The 0/1 switch between the name and the state: flicked right and green while this
-            // device is connecting or connected. Tapping it is the only thing that connects,
-            // cancels a connection still being made, or disconnects from this screen; the rest
-            // of the row opens the device.
-            val toggle = view.findViewById<FrameLayout>(R.id.connectToggle)
-            toggle.visibility = if (row.isGoogleCastOnly || row.isSystemCastOnly) View.GONE else View.VISIBLE
-            view.findViewById<ImageButton>(R.id.deviceCastButton).apply {
-                visibility = if (row.isTelevision || row.supportsCast) View.VISIBLE else View.GONE
-                contentDescription = "Cast to ${row.name}"
-                setOnClickListener {
-                    (mainActivity.supportFragmentManager.findFragmentById(R.id.fragmentContainer) as? DevicesFragment)
-                        ?.showDeviceCastOptions(row)
+            view.findViewById<ImageView>(R.id.deviceCastButton).apply {
+                visibility = if (row.hasCastOption) View.VISIBLE else View.GONE
+                contentDescription = "Casting available on ${row.name}"
+            }
+            stateText.setOnClickListener {
+                val inactive = if (row.isPaired) mainActivity.getString(R.string.trusted)
+                    else mainActivity.getString(R.string.available)
+                val connected = mainActivity.getString(R.string.connected)
+                val choices = when {
+                    !row.hasMesh -> listOf(localizedState)
+                    row.isConnecting || row.isConnectedNow -> listOf(localizedState, inactive)
+                    else -> listOf(localizedState, connected)
+                }
+                DarkPopup.show(stateText, choices, belowAnchor = true) { selected ->
+                    if (selected == localizedState) return@show
+                    when {
+                        row.isConnecting -> mainActivity.cancelPendingConnect()
+                        row.isConnectedNow -> mainActivity.disconnectMeshSession()
+                        row.isPaired -> mainActivity.connectDevice(row.uuid)
+                        else -> mainActivity.pairDevice(row.uuid)
+                    }
                 }
             }
-            val track = view.findViewById<FrameLayout>(R.id.toggleTrack)
-            val mark = view.findViewById<TextView>(R.id.toggleMark)
-            val switchOn = row.isSwitchOn
-            track.setBackgroundResource(
-                if (switchOn) R.drawable.toggle_track_on else R.drawable.toggle_track_off)
-            mark.text = if (switchOn) "I" else "0"
-            mark.layoutParams = (mark.layoutParams as FrameLayout.LayoutParams).apply {
-                gravity = (if (switchOn) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
-            }
-            toggle.setOnClickListener {
-                if (row.isGoogleCastOnly || row.isSystemCastOnly) {
-                    if (row.isSwitchOn) mainActivity.googleCast?.controller?.disconnect()
-                    else row.googleCastRouteId?.let { mainActivity.googleCast?.open(it) }
-                    return@setOnClickListener
-                }
-                when {
-                    // Flicked off while the connection is still being made: abort that attempt.
-                    row.isConnecting -> mainActivity.cancelPendingConnect()
-                    row.isConnectedNow -> mainActivity.disconnectMeshSession()
-                    row.isPaired -> mainActivity.connectDevice(row.uuid)
-                    else -> mainActivity.pairDevice(row.uuid)
-                }
-            }
+            stateText.contentDescription = "$localizedState: ${row.name}, ${mainActivity.getString(R.string.select_status)}"
 
             // isActivated, not a background colour: the row's drawable (row_selector) carries
             // both the highlight and the press ripple, and a colour set here would hide them.
             view.isActivated = row.uuid == selectedUuid
             view.isFocusable = true
-            toggle.contentDescription = if (row.isConnectedNow) "Disconnect ${row.name}" else "Connect to ${row.name}"
-
-            // Tap opens the device's page; only meaningful once paired (an unpaired device has
-            // no chat/history to show there — see the popup below for how to pair it).
             view.setOnClickListener {
-                if (row.isGoogleCastOnly || row.isSystemCastOnly) {
-                    (mainActivity.supportFragmentManager.findFragmentById(R.id.fragmentContainer) as? DevicesFragment)
-                        ?.showDeviceCastOptions(row)
-                }
-                else if (row.isPaired) mainActivity.openDevicePage(row.uuid, row.name)
+                if (row.isPaired || row.hasCastOption)
+                    mainActivity.openDevicePage(row.uuid, row.name, row.googleCastRouteId, row.systemCastRouteId)
             }
 
             // Long-press highlights this row and opens its popup, centered on screen (see
             // DarkPopup.show), until it's dismissed.
             view.setOnLongClickListener {
+                if (row.isLanOnly) return@setOnLongClickListener true
                 if (row.isGoogleCastOnly || row.isSystemCastOnly) {
                     (mainActivity.supportFragmentManager.findFragmentById(R.id.fragmentContainer) as? DevicesFragment)
                         ?.showDeviceCastOptions(row)
@@ -315,9 +304,7 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
             return view
         }
 
-        /** Connecting and disconnecting live on the row's switch now, so the popup is left with
-         * what is permanent: drop the pairing, or block the device outright. A device that was
-         * never paired has no pairing to drop. */
+        /** Permanent peer actions remain on long press. */
         private fun actionsFor(row: DeviceRow): List<String> =
             if (row.isPaired) listOf("Unpair", "Blacklist") else listOf("Blacklist")
 

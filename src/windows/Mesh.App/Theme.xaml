@@ -2,51 +2,152 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!-- Same dark palette as the Android app (android/app/src/main/res/values/colors.xml): both
          apps are one product, so every color here has an Android twin of the same name. -->
-    <SolidColorBrush x:Key="BgScreen" Color="#FF18181A"/>
-    <SolidColorBrush x:Key="BgHeader" Color="#FF2A2A2C"/>
-    <SolidColorBrush x:Key="BgCard" Color="#FF242426"/>
-    <SolidColorBrush x:Key="BgBubblePeer" Color="#FF2C2C2E"/>
-    <SolidColorBrush x:Key="BgBubbleSelf" Color="#FF3A3A3C"/>
-    <SolidColorBrush x:Key="BgBubblePeerHover" Color="#FF35353A"/>
-    <SolidColorBrush x:Key="BgBubbleSelfHover" Color="#FF44444A"/>
-    <SolidColorBrush x:Key="BgSelectedActive" Color="#FFFFCC66"/>
+    <SolidColorBrush x:Key="BgScreen" Color="#FF0C2036"/>
+    <SolidColorBrush x:Key="BgHeader" Color="#FF193553"/>
+    <SolidColorBrush x:Key="BgCard" Color="#FF1D3B59"/>
+    <SolidColorBrush x:Key="BgBubblePeer" Color="#FF1D3B59"/>
+    <SolidColorBrush x:Key="BgBubbleSelf" Color="#FF2B5275"/>
+    <SolidColorBrush x:Key="BgBubblePeerHover" Color="#FF2B5275"/>
+    <SolidColorBrush x:Key="BgBubbleSelfHover" Color="#FF365F82"/>
+    <SolidColorBrush x:Key="BgSelectedActive" Color="#FF276380"/>
     <!-- What a control looks like under the pointer and while it is being pressed. The phone has
          no pointer, so its twins (colors.xml) are the ripple and the pressed state. -->
-    <SolidColorBrush x:Key="BgHover" Color="#FF303034"/>
-    <SolidColorBrush x:Key="BgPressed" Color="#FF3E3E44"/>
-    <SolidColorBrush x:Key="BgPopup" Color="#FF323234"/>
-    <SolidColorBrush x:Key="BgPopupItemPressed" Color="#FF3E3E42"/>
-    <SolidColorBrush x:Key="DividerPopup" Color="#FF46464A"/>
+    <SolidColorBrush x:Key="BgHover" Color="#FF2B5275"/>
+    <SolidColorBrush x:Key="BgPressed" Color="#FF365F82"/>
+    <SolidColorBrush x:Key="BgPopup" Color="#FF193553"/>
+    <SolidColorBrush x:Key="BgPopupItemPressed" Color="#FF2B5275"/>
+    <SolidColorBrush x:Key="DividerPopup" Color="#FF3A617C"/>
     <SolidColorBrush x:Key="BgMdnsError" Color="#FF3A1F1D"/>
     <SolidColorBrush x:Key="DialogScrim" Color="#80000000"/>
 
-    <SolidColorBrush x:Key="TextPrimary" Color="#FFFFFFFF"/>
-    <SolidColorBrush x:Key="TextSecondary" Color="#FF9A9AA0"/>
-    <SolidColorBrush x:Key="TextMuted" Color="#FFD0D0D4"/>
-    <SolidColorBrush x:Key="Divider" Color="#FF3A3A3C"/>
+    <SolidColorBrush x:Key="TextPrimary" Color="#FFF5FAFF"/>
+    <SolidColorBrush x:Key="TextSecondary" Color="#FFADC5D8"/>
+    <SolidColorBrush x:Key="TextMuted" Color="#FFD2E1ED"/>
+    <SolidColorBrush x:Key="Divider" Color="#FF3A617C"/>
 
-    <SolidColorBrush x:Key="StatusOnline" Color="#FF34C759"/>
-    <SolidColorBrush x:Key="StatusOfflineRing" Color="#FF6C6C70"/>
+    <SolidColorBrush x:Key="StatusOnline" Color="#FF55D49B"/>
+    <SolidColorBrush x:Key="StatusOfflineRing" Color="#FF8299AA"/>
 
-    <SolidColorBrush x:Key="ActionPositive" Color="#FF34C759"/>
+    <SolidColorBrush x:Key="ActionPositive" Color="#FF55D49B"/>
     <SolidColorBrush x:Key="ActionNegative" Color="#FFFF453A"/>
 
-    <SolidColorBrush x:Key="ConnConnected" Color="#FF34C759"/>
-    <SolidColorBrush x:Key="ConnDisconnected" Color="#FF8E8E93"/>
-    <SolidColorBrush x:Key="ConnUnpaired" Color="#FFFF3B30"/>
-    <SolidColorBrush x:Key="ConnOffline" Color="#FF48484A"/>
+    <SolidColorBrush x:Key="ConnConnected" Color="#FF55D49B"/>
+    <SolidColorBrush x:Key="ConnDisconnected" Color="#FFADC5D8"/>
+    <SolidColorBrush x:Key="ConnUnpaired" Color="#FFFF7771"/>
+    <SolidColorBrush x:Key="ConnOffline" Color="#FF8299AA"/>
 
     <!-- The 0/1 switch in a device row: its grey track when off, and the white knob that carries
          the 0/I mark. Green when on comes from StatusOnline, the same green as an online dot. -->
-    <SolidColorBrush x:Key="ToggleTrackOff" Color="#FF48484A"/>
-    <SolidColorBrush x:Key="ToggleKnob" Color="#FFFFFFFF"/>
+    <SolidColorBrush x:Key="ToggleTrackOff" Color="#FF36566F"/>
+    <SolidColorBrush x:Key="ToggleKnob" Color="#FFF5FAFF"/>
+
+    <Style x:Key="DarkComboBoxItem" TargetType="ComboBoxItem">
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Padding" Value="12,10"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBoxItem">
+                    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsHighlighted" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource BgHover}"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource BgPressed}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="DarkComboBox" TargetType="ComboBox">
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Background" Value="{DynamicResource BgCard}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Divider}"/>
+        <Setter Property="ItemContainerStyle" Value="{StaticResource DarkComboBoxItem}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBox">
+                    <Grid>
+                        <Border Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1" CornerRadius="8">
+                            <Grid>
+                                <ContentPresenter Content="{TemplateBinding SelectionBoxItem}"
+                                    VerticalAlignment="Center" HorizontalAlignment="Center" Margin="12,0"/>
+                            </Grid>
+                        </Border>
+                        <ToggleButton Opacity="0" Focusable="False" Cursor="Hand"
+                            IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                        <Popup Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
+                               AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+                            <Border Background="{DynamicResource BgPopup}" BorderBrush="{DynamicResource DividerPopup}"
+                                BorderThickness="1" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ScrollViewer MaxHeight="240"><ItemsPresenter/></ScrollViewer>
+                            </Border>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BgHover}"/>
+                            <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource TextSecondary}"/>
+                        </Trigger>
+                        <Trigger Property="IsDropDownOpen" Value="True">
+                            <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource StatusOnline}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="SettingsChoice" TargetType="Button">
+        <Setter Property="Height" Value="32"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="Background" Value="{DynamicResource BgCard}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Divider}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="1" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Tag" Value="active">
+                            <Setter Property="Background" Value="{DynamicResource BgPressed}"/>
+                            <Setter Property="FontWeight" Value="Bold"/>
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource BgHover}"/>
+                            <Setter Property="BorderBrush" Value="{DynamicResource TextSecondary}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource BgPressed}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
     <!-- A button that is just its content (text or glyph) until you point at it: then it takes a
          rounded tint, and a stronger one while held, so every click has something to answer it.
          The phone's twins are the ripples in drawable/. -->
     <Style x:Key="TextButton" TargetType="Button">
         <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
         <Setter Property="BorderThickness" Value="0"/>
         <!-- Room for the hover tint to sit around the text rather than against it. -->
         <Setter Property="Padding" Value="8,4"/>
@@ -64,7 +165,7 @@
                         <!-- Grows a little under the pointer and sinks under the press, so the
                              two states read at a glance and not only as a change of shade. -->
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Chrome" Property="Background" Value="{StaticResource BgHover}"/>
+                            <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BgHover}"/>
                             <Setter TargetName="Chrome" Property="RenderTransform">
                                 <Setter.Value>
                                     <ScaleTransform ScaleX="1.08" ScaleY="1.08"/>
@@ -72,7 +173,7 @@
                             </Setter>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Chrome" Property="Background" Value="{StaticResource BgPressed}"/>
+                            <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BgPressed}"/>
                             <Setter TargetName="Chrome" Property="RenderTransform">
                                 <Setter.Value>
                                     <ScaleTransform ScaleX="0.96" ScaleY="0.96"/>
@@ -92,7 +193,7 @@
          rather than a background set from code, so pointing at a tab can still tint it — a local
          background would outrank every trigger here. -->
     <Style x:Key="SectionTab" TargetType="Button" BasedOn="{StaticResource TextButton}">
-        <Setter Property="Background" Value="{StaticResource BgHeader}"/>
+        <Setter Property="Background" Value="{DynamicResource BgHeader}"/>
         <Setter Property="Padding" Value="0,14,0,12"/>
         <Setter Property="Template">
             <Setter.Value>
@@ -103,14 +204,14 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Chrome" Property="Background" Value="{StaticResource BgHover}"/>
+                            <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BgHover}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Chrome" Property="Background" Value="{StaticResource BgPressed}"/>
+                            <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BgPressed}"/>
                         </Trigger>
                         <!-- Last, so the open tab keeps its own colour under the pointer. -->
                         <Trigger Property="Tag" Value="active">
-                            <Setter TargetName="Chrome" Property="Background" Value="{StaticResource BgScreen}"/>
+                            <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BgScreen}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -133,23 +234,13 @@
                     <ControlTemplate.Triggers>
                         <!-- A row is wide, so it swells far less than a button would. -->
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Chrome" Property="Background" Value="{StaticResource BgHover}"/>
-                            <Setter TargetName="Chrome" Property="RenderTransform">
-                                <Setter.Value>
-                                    <ScaleTransform ScaleX="1.02" ScaleY="1.06"/>
-                                </Setter.Value>
-                            </Setter>
+                            <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BgHover}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Chrome" Property="Background" Value="{StaticResource BgPressed}"/>
-                            <Setter TargetName="Chrome" Property="RenderTransform">
-                                <Setter.Value>
-                                    <ScaleTransform ScaleX="0.995" ScaleY="0.98"/>
-                                </Setter.Value>
-                            </Setter>
+                            <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BgPressed}"/>
                         </Trigger>
                         <DataTrigger Binding="{Binding IsHighlighted}" Value="True">
-                            <Setter TargetName="Chrome" Property="Background" Value="{StaticResource BgSelectedActive}"/>
+                            <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BgSelectedActive}"/>
                         </DataTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -175,18 +266,18 @@
                          the device page instead. -->
                     <Border Background="Transparent" Padding="12,10">
                     <Border Name="Track" Width="38" Height="20" CornerRadius="10"
-                            Background="{StaticResource ToggleTrackOff}">
+                            Background="{DynamicResource ToggleTrackOff}">
                         <Border Name="Knob" Width="16" Height="16" CornerRadius="8" Margin="2,0"
-                                HorizontalAlignment="Left" Background="{StaticResource ToggleKnob}">
+                                HorizontalAlignment="Left" Background="{DynamicResource ToggleKnob}">
                             <TextBlock Name="Mark" Text="0" FontSize="11" FontWeight="Bold"
-                                       Foreground="{StaticResource BgScreen}"
+                                       Foreground="{DynamicResource BgScreen}"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                     </Border>
                     </Border>
                     <ControlTemplate.Triggers>
                         <DataTrigger Binding="{Binding IsSwitchOn}" Value="True">
-                            <Setter TargetName="Track" Property="Background" Value="{StaticResource StatusOnline}"/>
+                            <Setter TargetName="Track" Property="Background" Value="{DynamicResource StatusOnline}"/>
                             <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
                             <Setter TargetName="Mark" Property="Text" Value="I"/>
                         </DataTrigger>
@@ -217,7 +308,7 @@
 
     <Style x:Key="PlainListBox" TargetType="ListBox">
         <!-- ListBox otherwise sets the system (black) text color on its items. -->
-        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="Padding" Value="0"/>
@@ -253,10 +344,10 @@
 
     <!-- Rounded dark text field, same shape and color as the Android chat input. -->
     <Style x:Key="DarkTextBox" TargetType="TextBox">
-        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-        <Setter Property="CaretBrush" Value="{StaticResource TextPrimary}"/>
-        <Setter Property="SelectionBrush" Value="{StaticResource BgSelectedActive}"/>
-        <Setter Property="Background" Value="{StaticResource BgBubblePeer}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="CaretBrush" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="SelectionBrush" Value="{DynamicResource BgSelectedActive}"/>
+        <Setter Property="Background" Value="{DynamicResource BgBubblePeer}"/>
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="FontSize" Value="15"/>
         <Setter Property="Padding" Value="16,8"/>

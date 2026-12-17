@@ -22,21 +22,23 @@ data class DeviceRow(
 ) {
     val isGoogleCastOnly: Boolean get() = uuid.startsWith("google-cast:")
     val isSystemCastOnly: Boolean get() = uuid.startsWith("system-cast:")
+    val isLanOnly: Boolean get() = uuid.startsWith("lan:")
+    val hasMesh: Boolean get() = !isGoogleCastOnly && !isSystemCastOnly && !isLanOnly
+    val hasCastOption: Boolean get() = supportsCast || googleCastRouteId != null || systemCastRouteId != null
     /** The "Состояние" column text (see raw/design/1.jpg): empty when never paired, otherwise
      * whichever of Connecting/Connected/Trusted currently applies. */
     val stateLabel: String
         get() = when {
+            isLanOnly -> "Available"
             isGoogleCastOnly || isSystemCastOnly -> when {
                 isConnecting -> "Connecting"
                 isConnectedNow -> "Connected"
                 else -> "Available"
             }
-            !isPaired -> ""
+            !isPaired -> "Available"
             isConnecting -> "Connecting"
             isConnectedNow -> "Connected"
             else -> "Trusted"
         }
 
-    /** The row's 0/1 switch: on from the moment a connection starts until it is gone. */
-    val isSwitchOn: Boolean get() = isConnecting || isConnectedNow
 }

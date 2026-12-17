@@ -1,0 +1,33 @@
+<resources>
+    <string name="settings">Settings</string>
+    <string name="device_name">Device name</string>
+    <string name="device_name_upper">DEVICE NAME</string>
+    <string name="save">Save</string>
+    <string name="saved">Saved ✓</string>
+    <string name="language">Language</string>
+    <string name="theme">Theme</string>
+    <string name="dark">Dark</string>
+    <string name="light">Light</string>
+    <string name="close">Close</string>
+    <string name="blacklist">Blacklist</string>
+    <string name="no_blocked_devices">No blocked devices.</string>
+    <string name="chat">chat</string>
+    <string name="shared">shared</string>
+    <string name="cast">cast</string>
+    <string name="name">Name</string>
+    <string name="modified">Modified</string>
+    <string name="share">Share</string>
+    <string name="cast_this_screen">Cast this screen</string>
+    <string name="allow_file_access">Allow file access</string>
+    <string name="get_clipboard">Get clipboard</string>
+    <string name="send">Send</string>
+    <string name="devices">Devices</string>
+    <string name="available">Available</string>
+    <string name="connected">Connected</string>
+    <string name="trusted">Trusted</string>
+    <string name="connecting">Connecting</string>
+    <string name="vpn_blocks_local_network">VPN blocks Mesh from reaching the local network. Exclude Mesh Dev from the VPN or allow local network access.</string>
+    <string name="select_status">select status</string>
+    <string name="status">Status</string>
+    <string name="state">State</string>
+</resources>

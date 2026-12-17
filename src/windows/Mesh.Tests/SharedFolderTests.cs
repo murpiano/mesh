@@ -43,4 +43,37 @@ public sealed class SharedFolderTests : IDisposable
         Assert.Equal(path, SharedFolder.Open(_root, "../../unsafe"));
         Assert.NotEqual(path, SharedFolder.Open(_root, "different-peer"));
     }
+
+    [Fact]
+    public void LocalFolderIsOnePerDevice()
+    {
+        var path = SharedFolder.OpenLocal(_root);
+        Assert.Equal(Path.Combine(_root, "my-mesh"), path);
+        Assert.True(Directory.Exists(path));
+        Assert.Equal(path, SharedFolder.OpenLocal(_root));
+    }
+
+    [Fact]
+    public void LocalFolderFollowsDeviceNameWithoutLosingFiles()
+    {
+        var old = SharedFolder.OpenLocal(_root, "PC");
+        File.WriteAllText(Path.Combine(old, "note.txt"), "kept");
+        var renamed = SharedFolder.OpenLocal(_root, "Studio PC", "PC");
+        Assert.Equal(Path.Combine(_root, "mesh-Studio PC"), renamed);
+        Assert.Equal("kept", File.ReadAllText(Path.Combine(renamed, "note.txt")));
+        Assert.False(Directory.Exists(old));
+    }
+
+    [Fact]
+    public void ExistingTargetKeepsBothFilesWhenDeviceIsRenamed()
+    {
+        var old = SharedFolder.OpenLocal(_root, "Old");
+        File.WriteAllText(Path.Combine(old, "note.txt"), "old");
+        var target = Path.Combine(_root, "mesh-New");
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "note.txt"), "new");
+        SharedFolder.OpenLocal(_root, "New", "Old");
+        Assert.Equal("new", File.ReadAllText(Path.Combine(target, "note.txt")));
+        Assert.Equal("old", File.ReadAllText(Path.Combine(target, "note.txt (from previous 1)")));
+    }
 }

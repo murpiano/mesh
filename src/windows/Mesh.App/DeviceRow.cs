@@ -1,3 +1,5 @@
+using System;
+
 namespace Mesh.App;
 
 /// <summary>
@@ -18,12 +20,27 @@ public sealed record DeviceRow(
     string IpAddress,
     int Port,
     bool IsHighlighted,
-    bool SupportsCast)
+    bool SupportsCast,
+    bool SupportsJpeg = false)
 {
+    public static bool UseRussian { get; set; }
+    public bool IsLanOnly => Uuid.StartsWith("lan:", StringComparison.Ordinal);
+    public bool IsMesh => !IsLanOnly;
     /// <summary>The State column: empty when never paired, otherwise whichever of
     /// Connecting/Connected/Trusted currently applies.</summary>
-    public string StateLabel =>
-        !IsPaired ? "" : IsConnecting ? "Connecting" : IsConnectedNow ? "Connected" : "Trusted";
+    public string StateLabel => UseRussian
+        ? (IsLanOnly || !IsPaired ? "Доступно" : IsConnecting ? "Подключение" : IsConnectedNow ? "Подключено" : "Сопряжено")
+        : (IsLanOnly || !IsPaired ? "Available" : IsConnecting ? "Connecting" : IsConnectedNow ? "Connected" : "Trusted");
+
+    public string InactiveStateLabel => UseRussian
+        ? (IsPaired ? "Сопряжено" : "Доступно")
+        : (IsPaired ? "Trusted" : "Available");
+    public string ConnectedStateLabel => UseRussian ? "Подключено" : "Connected";
+    public string[] StateOptions => IsLanOnly
+        ? new[] { StateLabel }
+        : IsConnecting || IsConnectedNow
+            ? new[] { StateLabel, InactiveStateLabel }
+            : new[] { StateLabel, ConnectedStateLabel };
 
     /// <summary>The row's 0/1 switch: on from the moment a connection starts until it is
     /// gone.</summary>
