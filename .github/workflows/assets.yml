@@ -1,5 +1,5 @@
 # Builds both apps for a published release and attaches them to it: the signed Android APK
-# and the Windows desktop app as one self-contained .exe. Run it by hand with a tag to
+# and the Windows installer plus a portable self-contained .exe. Run it by hand with a tag to
 # rebuild the files of an existing release.
 name: Release assets
 
@@ -36,13 +36,27 @@ jobs:
             --self-contained true -p:PublishSingleFile=true \
             -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true \
             -p:Version="$version" -o publish
-          mv publish/Mesh.App.exe "Mesh-$version-windows-x64.exe"
-          sha256sum "Mesh-$version-windows-x64.exe" > "Mesh-$version-windows-x64.exe.sha256"
+          cp publish/Mesh.App.exe "Mesh-$version-windows-x64.exe"
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $version = $env:TAG.Substring(1)
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup compiler is unavailable on the runner.' }
+          & $iscc "/DAppVersion=$version" 'installer\Mesh.iss'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Move-Item "dist\Mesh-$version-windows-x64-setup.exe" .
+      - name: Checksums
+        shell: bash
+        run: |
+          for file in Mesh-*-windows-x64*.exe; do
+            sha256sum "$file" > "$file.sha256"
+          done
       - name: Upload
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" Mesh-*-windows-x64.exe Mesh-*-windows-x64.exe.sha256 --clobber
+        run: gh release upload "$TAG" Mesh-*-windows-x64*.exe Mesh-*-windows-x64*.exe.sha256 --clobber
 
   android:
     runs-on: ubuntu-latest

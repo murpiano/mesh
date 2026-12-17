@@ -212,12 +212,13 @@ public partial class MainWindow : Window, IPairingPrompt
     public MainWindow()
     {
         InitializeComponent();
-        AuthorshipWeb.Source = new Uri(Path.Combine(AppContext.BaseDirectory, "Resources", "signature-pointer.html"));
         if (File.Exists(_themePath) && File.ReadAllText(_themePath).Trim() == "light") _theme = "light";
         if (File.Exists(_languagePath) && File.ReadAllText(_languagePath).Trim() == "ru") _language = "ru";
         ApplyTheme();
         ApplyLanguage();
         _driveRefresh = new MeshDriveRefreshMonitor(_drives);
+        try { AppStartupSettings.Apply(_drives.HasMappings); }
+        catch (Exception ex) { DebugLog.Write("Startup setting: " + ex); }
         Title = MeshApp.Name;
         CastControlsPanel.SettingsChanged += SendCastSettings;
         CastControlsPanel.StopRequested += StopCastFromPc;
@@ -306,12 +307,14 @@ public partial class MainWindow : Window, IPairingPrompt
             _networkRefreshTimer.Start();
         });
 
-    private void OnWindowLoaded(object sender, RoutedEventArgs e)
+    private async void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         RebuildDeviceRows(); // show already-paired devices immediately, even before mDNS finds any
         foreach (var paired in PairedDeviceStore.Load(_pairedDevicesPath))
             if (_drives.LetterFor(paired.Uuid) != null)
                 _drives.SetDisplayName(paired.Uuid, paired.Name);
+        try { await AuthorshipWeb.EnsureCoreWebView2Async(); }
+        catch (Exception ex) { ShowAuthorshipFallback(ex); }
     }
 
     /// <summary>Not part of the app: diagnostics only. The Android app dropped its status line
@@ -357,7 +360,31 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         _popup.Dismiss();
         RebuildBlockedRows();
+        RefreshStartupOption();
         SettingsPage.Visibility = Visibility.Visible;
+    }
+
+    private void RefreshStartupOption()
+    {
+        var pinned = _drives.HasMappings;
+        LaunchAtStartupCheckBox.IsChecked = AppStartupSettings.Enabled || pinned;
+        LaunchAtStartupCheckBox.IsEnabled = !pinned;
+        StartupInfo.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;
+        StartupInfo.Text = _language == "ru"
+            ? "Включено, пока закреплён сетевой диск."
+            : "Enabled while a network drive is pinned.";
+    }
+
+    private void LaunchAtStartup_Click(object sender, RoutedEventArgs e)
+    {
+        try { AppStartupSettings.SetEnabled(LaunchAtStartupCheckBox.IsChecked == true, _drives.HasMappings); }
+        catch (Exception ex)
+        {
+            DebugLog.Write("Startup setting: " + ex);
+            StartupInfo.Text = _language == "ru" ? "Не удалось сохранить настройку." : "Could not save setting.";
+            StartupInfo.Visibility = Visibility.Visible;
+            LaunchAtStartupCheckBox.IsChecked = AppStartupSettings.Enabled || _drives.HasMappings;
+        }
     }
 
     private void CloseSettings_Click(object sender, RoutedEventArgs e) => SettingsPage.Visibility = Visibility.Collapsed;
@@ -385,6 +412,8 @@ public partial class MainWindow : Window, IPairingPrompt
         if (_deviceNameSaved) DeviceNameError.Text = ru ? "Имя устройства сохранено." : "Device name saved.";
         LanguageLabel.Text = ru ? "Язык" : "Language";
         ThemeLabel.Text = ru ? "Тема" : "Theme";
+        SystemHeading.Text = ru ? "Система" : "System";
+        LaunchAtStartupCheckBox.Content = ru ? "Запускать вместе с Windows" : "Launch at startup";
         ThemeDark.Content = ru ? "Тёмная" : "Dark";
         ThemeLight.Content = ru ? "Светлая" : "Light";
         CloseSettingsButton.Content = ru ? "Закрыть" : "Close";
@@ -448,9 +477,7 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         if (!e.IsSuccess)
         {
-            DebugLog.Write("Authorship WebView: " + e.InitializationException);
-            AuthorshipWeb.Visibility = Visibility.Collapsed;
-            AuthorshipFallback.Visibility = Visibility.Visible;
+            ShowAuthorshipFallback(e.InitializationException);
             return;
         }
         AuthorshipWeb.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
@@ -467,6 +494,22 @@ public partial class MainWindow : Window, IPairingPrompt
             if (args.Uri == "https://github.com/murpiano")
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(args.Uri) { UseShellExecute = true });
         };
+        try
+        {
+            using var stream = typeof(MainWindow).Assembly.GetManifestResourceStream(
+                "Mesh.App.Resources.signature-pointer.html")
+                ?? throw new IOException("Embedded authorship badge is missing.");
+            using var reader = new StreamReader(stream);
+            AuthorshipWeb.CoreWebView2.NavigateToString(reader.ReadToEnd());
+        }
+        catch (Exception ex) { ShowAuthorshipFallback(ex); }
+    }
+
+    private void ShowAuthorshipFallback(Exception? ex)
+    {
+        DebugLog.Write("Authorship WebView: " + ex);
+        AuthorshipWeb.Visibility = Visibility.Collapsed;
+        AuthorshipFallback.Visibility = Visibility.Visible;
     }
 
     private void GearButton_Click(object sender, RoutedEventArgs e) => OpenSettingsPage();

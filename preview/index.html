@@ -32,6 +32,8 @@
     .choices .group:last-child { text-align:right; }
     .group button + button { margin-left:4px; }
     .muted { color:var(--muted); font-size:13px; }
+    .startup { display:flex; align-items:center; gap:9px; font-size:13px; margin:0; cursor:pointer; }
+    .startup input { width:16px; min-height:16px; height:16px; margin:0; padding:0; accent-color:var(--accent); cursor:pointer; }
     .footer { display:flex; justify-content:space-between; align-items:center; gap:10px; border-top:1px solid var(--line); padding-top:13px; }
     .badge { width:200px; height:51px; flex:none; overflow:hidden; }
     .badge .scale { transform:scale(.75); transform-origin:top left; width:260px; height:68px; }
@@ -48,6 +50,7 @@
       <div class="content">
         <div class="row"><label for="device-name" data-i18n="device">Device name</label><input id="device-name" value="PC" maxlength="32"><button class="save" id="save" disabled data-i18n="save">Save</button></div>
         <div class="row choices"><div class="group"><div class="label" data-i18n="language">Language</div><button id="ru" aria-pressed="false">RU</button><button id="en" aria-pressed="true">ENG</button></div><div class="group"><div class="label" data-i18n="theme">Theme</div><button id="dark" aria-pressed="true">Dark</button><button id="light" aria-pressed="false">Light</button></div></div>
+        <div class="row"><div class="label" data-i18n="system">System</div><label class="startup"><input id="startup" type="checkbox"><span data-i18n="startup">Launch at startup</span></label></div>
         <div class="row"><div class="label" data-i18n="blacklist">Blacklist</div><div class="muted" data-i18n="none">No blocked devices.</div></div>
         <div class="footer"><div class="badge" id="authorship" aria-label="Authored by murpiano"></div><button id="close" data-i18n="close">Close</button></div>
       </div>
@@ -56,7 +59,7 @@
   </main>
   <script>
     fetch('signature-pointer.html').then(response=>response.text()).then(html=>{const documentFragment=new DOMParser().parseFromString(html,'text/html');const style=document.createElement('style');style.textContent=documentFragment.querySelectorAll('style')[1].textContent;document.head.append(style);$('authorship').innerHTML=documentFragment.querySelector('.scale').outerHTML;const script=document.createElement('script');script.textContent=documentFragment.querySelector('script').textContent;document.body.append(script)});
-    const translations={en:{settings:'Settings',device:'Device name',save:'Save',language:'Language',theme:'Theme',blacklist:'Blacklist',none:'No blocked devices.',close:'Close'},ru:{settings:'Настройки',device:'Имя устройства',save:'Сохранить',language:'Язык',theme:'Тема',blacklist:'Чёрный список',none:'Нет заблокированных устройств.',close:'Закрыть'}};
+    const translations={en:{settings:'Settings',device:'Device name',save:'Save',language:'Language',theme:'Theme',system:'System',startup:'Launch at startup',blacklist:'Blacklist',none:'No blocked devices.',close:'Close'},ru:{settings:'Настройки',device:'Имя устройства',save:'Сохранить',language:'Язык',theme:'Тема',system:'Система',startup:'Запускать вместе с Windows',blacklist:'Чёрный список',none:'Нет заблокированных устройств.',close:'Закрыть'}};
     const $=id=>document.getElementById(id);
     let savedName='PC';
     $('device-name').addEventListener('input',()=>{$('save').disabled=$('device-name').value.trim()===savedName||!$('device-name').value.trim()});
