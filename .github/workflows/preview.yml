@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  deployments: write
   pages: write
   id-token: write
 
@@ -19,10 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,9 +28,37 @@ jobs:
         run: |
           mkdir -p _site
           cp preview/index.html _site/index.html
+          sed -i "s/__COMMIT__/$GITHUB_SHA/" _site/index.html
           cp src/windows/Mesh.App/Resources/signature-pointer.html _site/signature-pointer.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verify published preview
+        run: |
+          for attempt in {1..12}; do
+            if curl -fsSL https://murpiano.github.io/mesh/ | grep -q "$GITHUB_SHA"; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
+      - name: Remove superseded Pages deployments
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api -X GET "repos/$GITHUB_REPOSITORY/deployments?environment=github-pages&per_page=100" --jq '.[0].id')
+          gh api -X GET "repos/$GITHUB_REPOSITORY/deployments?environment=github-pages&per_page=100" --jq '.[].id' | while read -r deployment; do
+            [ "$deployment" = "$current" ] && continue
+            gh api -X POST "repos/$GITHUB_REPOSITORY/deployments/$deployment/statuses" -f state=inactive -f description='Superseded by current Pages deployment' >/dev/null || true
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/deployments/$deployment"
+          done
