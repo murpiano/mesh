@@ -455,6 +455,12 @@ public partial class MainWindow : Window, IPairingPrompt
         }
         AuthorshipWeb.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
         AuthorshipWeb.CoreWebView2.Settings.IsStatusBarEnabled = false;
+        AuthorshipWeb.CoreWebView2.NavigationStarting += (_, args) =>
+        {
+            if (args.Uri != "https://github.com/murpiano") return;
+            args.Cancel = true;
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(args.Uri) { UseShellExecute = true });
+        };
         AuthorshipWeb.CoreWebView2.NewWindowRequested += (_, args) =>
         {
             args.Handled = true;
