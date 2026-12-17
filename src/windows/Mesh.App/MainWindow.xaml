@@ -247,6 +247,13 @@
                         </StackPanel>
                     </Grid>
                     <Border Height="1" Background="{DynamicResource Divider}" Margin="0,18,0,14"/>
+                    <TextBlock Name="SystemHeading" Text="System" FontSize="12" FontWeight="Bold"/>
+                    <CheckBox Name="LaunchAtStartupCheckBox" Content="Launch at startup" FontSize="13"
+                              Foreground="{DynamicResource TextPrimary}" Margin="0,10,0,0"
+                              Cursor="Hand" Click="LaunchAtStartup_Click"/>
+                    <TextBlock Name="StartupInfo" FontSize="12" Margin="0,7,0,0"
+                               Foreground="{DynamicResource TextSecondary}" Visibility="Collapsed"/>
+                    <Border Height="1" Background="{DynamicResource Divider}" Margin="0,18,0,14"/>
                     <TextBlock Name="BlacklistHeading" Text="Blacklist" FontSize="12" FontWeight="Bold"/>
                     <TextBlock Name="NoBlockedDevicesText" Text="No blocked devices." FontSize="13"
                                Margin="0,8,0,0" Foreground="{DynamicResource TextSecondary}"/>

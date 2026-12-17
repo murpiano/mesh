@@ -26,6 +26,7 @@ internal sealed class MeshDriveManager
     }
 
     public string? LetterFor(string peer) => _letters.GetValueOrDefault(peer);
+    public bool HasMappings => !_letters.IsEmpty;
 
     public async Task ReconnectIfNeededAsync(string peer)
     {
@@ -188,12 +189,6 @@ internal sealed class MeshDriveManager
 
     private void SetStartup(bool enabled)
     {
-        using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
-        if (enabled)
-        {
-            var exe = Environment.ProcessPath ?? throw new IOException("Application path is unavailable.");
-            key.SetValue(MeshApp.Name, '"' + exe + '"');
-        }
-        else key.DeleteValue(MeshApp.Name, false);
+        AppStartupSettings.Apply(enabled);
     }
 }
