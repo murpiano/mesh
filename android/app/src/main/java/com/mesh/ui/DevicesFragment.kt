@@ -175,7 +175,7 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
             else rows += DeviceRow("system-cast:${route.id}", route.name, true, false,
                 false, false, "", 0, isTelevision = true, systemCastRouteId = route.id)
         }
-        adapter.rows = rows.sortedBy { it.name.lowercase() }
+        adapter.rows = rows.filterNot(mainActivity::isBlockedInList).sortedBy { it.name.lowercase() }
         adapter.notifyDataSetChanged()
     }
 
@@ -285,21 +285,18 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
 
             // Long-press highlights this row and opens its popup, centered on screen (see
             // DarkPopup.show), until it's dismissed.
-            view.setOnLongClickListener {
-                if (row.isLanOnly) return@setOnLongClickListener true
-                if (row.isGoogleCastOnly || row.isSystemCastOnly) {
-                    (mainActivity.supportFragmentManager.findFragmentById(R.id.fragmentContainer) as? DevicesFragment)
-                        ?.showDeviceCastOptions(row)
-                    return@setOnLongClickListener true
-                }
+            val showActions = View.OnLongClickListener { anchor ->
                 selectedUuid = row.uuid
                 notifyDataSetChanged()
                 DarkPopup.show(
-                    it, actionsFor(row),
-                    onDismiss = { selectedUuid = null; notifyDataSetChanged() }
+                    anchor, actionsFor(row),
+                    onDismiss = { selectedUuid = null; notifyDataSetChanged() },
+                    focusable = true
                 ) { action -> handleAction(action, row) }
                 true
             }
+            view.setOnLongClickListener(showActions)
+            stateText.setOnLongClickListener(showActions)
 
             return view
         }
@@ -311,7 +308,7 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
         private fun handleAction(action: String, row: DeviceRow) {
             when (action) {
                 "Unpair" -> mainActivity.unpairDevice(row.uuid)
-                "Blacklist" -> mainActivity.blacklistDevice(row.uuid)
+                "Blacklist" -> mainActivity.blacklistDevice(row)
             }
         }
     }

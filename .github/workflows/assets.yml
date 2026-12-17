@@ -37,11 +37,12 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true \
             -p:Version="$version" -o publish
           mv publish/Mesh.App.exe "Mesh-$version-windows-x64.exe"
+          sha256sum "Mesh-$version-windows-x64.exe" > "Mesh-$version-windows-x64.exe.sha256"
       - name: Upload
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" Mesh-*-windows-x64.exe --clobber
+        run: gh release upload "$TAG" Mesh-*-windows-x64.exe Mesh-*-windows-x64.exe.sha256 --clobber
 
   android:
     runs-on: ubuntu-latest
@@ -65,7 +66,8 @@ jobs:
           ./gradlew assembleRelease -PmeshVersion="${TAG#v}" --console=plain
           rm "$MESH_KEYSTORE"
           mv app/build/outputs/apk/release/app-release.apk "../Mesh-${TAG#v}-android.apk"
+          sha256sum "../Mesh-${TAG#v}-android.apk" > "../Mesh-${TAG#v}-android.apk.sha256"
       - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" Mesh-*-android.apk --clobber
+        run: gh release upload "$TAG" Mesh-*-android.apk Mesh-*-android.apk.sha256 --clobber

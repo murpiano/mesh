@@ -6,19 +6,19 @@
 
 ---
 
-Mesh connects a Windows PC and an Android phone on the same local network. Pair them to chat, use the phone's shared folder from File Explorer, and show the phone screen on the PC.
+Mesh connects Windows PCs and Android phones on the same local network. Pair them to chat, share each device's local folder, and cast a screen between supported devices.
 
 [![CI](https://github.com/murpiano/mesh/actions/workflows/ci.yml/badge.svg)](https://github.com/murpiano/mesh/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/murpiano/mesh?color=informational)](https://github.com/murpiano/mesh/releases/latest)
+[![Release](https://img.shields.io/github/v/release/murpiano/mesh?color=informational)](https://github.com/murpiano/mesh/releases/tag/v1.3.1)
 [![License: MIT](https://img.shields.io/badge/license-MIT-informational)](LICENSE)
 
-[Download](https://github.com/murpiano/mesh/releases/latest)
+[Download](https://github.com/murpiano/mesh/releases/tag/v1.3.1)
 
 [What you can do](#what-you-can-do)&emsp;[Install](#install)&emsp;[Rough edges](#rough-edges)
 
 ## What you can do
 
-Open Mesh on both devices, select the other device, and enter the six-digit pairing code. Send text in Chat and request the other device's text clipboard. Put files in the phone's `Mesh` folder with any Android file manager; after pairing, open Shared on the PC and pin that folder as a persistent network drive in File Explorer. Rename or delete files from the phone's Shared tab, or manage them through the mapped drive on Windows. The phone can cast its screen to the PC, and compatible TVs can appear as casting destinations even without Mesh installed.
+Open Mesh on both devices, select the other device, and enter the six-digit pairing code. Send text in Chat and request the other device's text clipboard. Each device has a `mesh-[device name]` folder. A shared phone folder can be pinned as a Windows network drive; a shared PC folder appears in Android storage while the devices are connected. Either device can cast its screen to the other, and compatible TVs can appear as casting destinations even without Mesh installed.
 
 ## Screenshots
 
@@ -36,15 +36,15 @@ The apps discover each other through mDNS on the local network. Pairing compares
 
 ### Shared folder
 
-The Android app exposes the phone's `Mesh` folder to a paired PC. The Windows app maps it through a local WebDAV bridge and keeps the drive entry in File Explorer. The bridge reads and writes the phone's current files while both apps are connected.
+The Android folder is in shared storage; the Windows folder is in Documents. While both apps are connected and sharing is enabled, the Windows app maps the phone's folder through a local WebDAV bridge and the Android app mirrors the PC's folder into shared storage.
 
 ### Screen casting
 
-The Android app captures its screen after the system's confirmation and sends video to the paired Windows app over a separate encrypted connection. TV options use the routes available on the phone and TV; availability depends on the devices and network.
+The apps can cast a screen between paired devices after the required system confirmation. TV options use the routes available on the phone and TV; availability depends on the devices and network.
 
 ## Install
 
-[Download](https://github.com/murpiano/mesh/releases/latest)
+[Download](https://github.com/murpiano/mesh/releases/tag/v1.3.1)
 
 ### For users
 
@@ -52,12 +52,12 @@ Choose the file for your device. Each file installs or runs without internet acc
 
 | Device | File |
 |---|---|
-| Windows 10/11, x64 | [Mesh-1.2.0-windows-x64.exe](https://github.com/murpiano/mesh/releases/download/v1.2.0/Mesh-1.2.0-windows-x64.exe) |
-| Android 8.0 or newer | [Mesh-1.2.0-android.apk](https://github.com/murpiano/mesh/releases/download/v1.2.0/Mesh-1.2.0-android.apk) |
+| Windows 10/11, x64 | [Mesh-1.3.1-windows-x64.exe](https://github.com/murpiano/mesh/releases/download/v1.3.1/Mesh-1.3.1-windows-x64.exe) |
+| Android 8.0 or newer | [Mesh-1.3.1-android.apk](https://github.com/murpiano/mesh/releases/download/v1.3.1/Mesh-1.3.1-android.apk) |
 
 Run the portable Windows executable and install the APK on the phone. Windows may show a SmartScreen warning because the executable is unsigned. Install a newer release over the existing Android app; replace the Windows executable with the newer file. A debug build is a separate Mesh Dev app with separate pairings.
 
-To remove Mesh, delete the Windows executable and uninstall the Android app. Windows settings and pairings remain in `%AppData%\Mesh`; the phone's `Mesh` folder remains in shared storage. Remove any pinned network drive from Mesh or File Explorer when no longer needed.
+To remove Mesh, delete the Windows executable and uninstall the Android app. Windows settings and pairings remain in `%AppData%\Mesh`; the phone's `mesh-[device name]` folder remains in shared storage. Remove any pinned network drive from Mesh or File Explorer when no longer needed.
 
 ### For developers
 
@@ -85,7 +85,7 @@ The desktop executable appears in `publish/`; the debug APK appears in `android/
 | `%AppData%\Mesh` | Store the Windows identity, pairings, chat, and mapped-drive settings. |
 | Windows network drives and `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | Keep a pinned phone folder available in File Explorer and start Mesh when you sign in while a drive is pinned. |
 | Windows WebClient service | Map the phone folder as a drive; the first pin may request administrator approval to start and configure the service. |
-| Phone `Mesh` folder | Share the files you place there with paired devices. |
+| Phone `mesh-[device name]` folder | Share the files you place there with paired devices. |
 
 ## Requirements
 
@@ -96,7 +96,7 @@ Windows 10/11 x64 and Android 8.0 or newer. Both devices must be on the same rea
 | What | Where |
 |---|---|
 | Windows identity, pairings, chat, drive mappings | `%AppData%\Mesh` |
-| Phone shared files | `Mesh` in Android shared storage |
+| Phone shared files | `mesh-[device name]` in Android shared storage |
 
 ## Testing
 
@@ -129,4 +129,4 @@ The protocol has matching Android and Windows implementations.
 
 ---
 
-<a href="https://github.com/murpiano"><img src="resources/murpiano-signature.gif" alt="Authored by murpiano" width="220"></a>
+<a href="https://github.com/murpiano"><img src="resources/murpiano-signature.gif" alt="Authored by murpiano" height="95"></a>

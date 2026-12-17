@@ -49,14 +49,15 @@ object DarkPopup {
     /** Shows a popup with one row per entry in [items], in order, centered on the screen
      * regardless of where the triggering tap landed. [onSelected] fires with the clicked item's
      * text. [onDismiss] fires once the popup closes either way (used to clear a
-     * tap-highlighted row). Not focusable, so a tap on another row/message passes straight
-     * through to that row's own click listener in the same gesture that dismisses this popup —
-     * switching the open popup to a newly-tapped message takes one tap, not two. */
+     * tap-highlighted row). The default is not focusable, so a tap on another row/message passes
+     * through to that row's click listener. Device long-press actions use [focusable] so the
+     * gesture's release does not immediately dismiss their popup. */
     fun show(
         anchor: View,
         items: List<String>,
         onDismiss: () -> Unit = {},
         belowAnchor: Boolean = false,
+        focusable: Boolean = false,
         onSelected: (String) -> Unit
     ) {
         val context = anchor.context
@@ -87,11 +88,10 @@ object DarkPopup {
             }, LinearLayout.LayoutParams(itemWidth, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
 
-        // focusable = false: lets a tap elsewhere dismiss this popup (via isOutsideTouchable)
-        // WITHOUT swallowing that same tap, so it still reaches whatever's underneath — see the
-        // doc comment above.
+        // The default non-focusable mode lets an outside tap reach the view underneath. Long-press
+        // actions opt in to focus so their initiating ACTION_UP cannot dismiss this window.
         val popup = PopupWindow(container, itemWidth,
-            LinearLayout.LayoutParams.WRAP_CONTENT, false)
+            LinearLayout.LayoutParams.WRAP_CONTENT, focusable)
         popup.isOutsideTouchable = true
         popup.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
         popup.elevation = dp(context, 8).toFloat()

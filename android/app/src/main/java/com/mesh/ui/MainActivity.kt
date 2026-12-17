@@ -12,6 +12,7 @@ import android.media.projection.MediaProjectionManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.Environment
 import android.os.Bundle
@@ -71,9 +72,9 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
                 it.connecting, it.ipAddress, 0, googleCastRouteId = it.id, isTelevision = true)
         }
         val knownIps = (meshRows + castRows).map { it.ipAddress }.filter { it.isNotBlank() }.toSet()
-        return meshRows + castRows + lanHosts.filterNot { it in knownIps }.map {
+        return (meshRows + castRows + lanHosts.filterNot { it in knownIps }.map {
             DeviceRow("lan:$it", it, true, false, false, false, it, 0)
-        }
+        }).filterNot(::isBlockedInList)
     }
     companion object {
         /** Chat texts longer than this are neither stored nor sent. Shared with the desktop app
@@ -90,8 +91,14 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     // mDNS-visible devices right now, keyed implicitly by uuid; merged with the paired-device
     // store in rebuildDeviceRows() to produce deviceRows. Not rendered directly any more.
     private val devices = mutableListOf<DiscoveredDevice>()
+    private var blockedUuids: Set<String> = emptySet()
     private var lanHosts: List<String> = emptyList()
     private var lanScan: kotlinx.coroutines.Job? = null
+    private var networkRefreshJob: Job? = null
+    private val wifiChanges = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = scheduleNetworkRefresh()
+        override fun onLost(network: Network) = scheduleNetworkRefresh()
+    }
     internal var deviceRows: List<DeviceRow> = emptyList()
         private set
     internal var statusMessage: String = ""
@@ -321,6 +328,9 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         }
 
         discovery = MeshDiscovery(this)
+        getSystemService(ConnectivityManager::class.java).registerNetworkCallback(
+            NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
+            wifiChanges)
         if (!isTelevision) {
             googleCast = GoogleCastUi(this) {
                 devicesFragment()?.renderDeviceList()
@@ -389,6 +399,8 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     }
 
     override fun onDestroy() {
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(wifiChanges)
+        networkRefreshJob?.cancel()
         stopFolderMirror()
         if (activeInstance?.get() === this) activeInstance = null
         googleCast?.close(); googleCast = null
@@ -421,6 +433,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
 
     override fun onResume() {
         super.onResume()
+        if (::discovery.isInitialized && selfUuid != null) scheduleNetworkRefresh()
         val peer = meshPeerUuid
         if (mirrorJob?.isActive != true && peer != null && remoteSharingEnabled(peer))
             startFolderMirror()
@@ -457,6 +470,22 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     }
 
     // Discovery ------------------------------------------------------------------------------
+
+    private fun scheduleNetworkRefresh() {
+        runOnUiThread {
+            networkRefreshJob?.cancel()
+            networkRefreshJob = lifecycleScope.launch {
+                delay(1200) // Wait for the new Wi-Fi address and coalesce network callbacks.
+                if (selfUuid == null || listener == null) return@launch
+                discovery.stop()
+                discovery = MeshDiscovery(this@MainActivity)
+                devices.clear()
+                lanHosts = emptyList()
+                rebuildDeviceRows()
+                startDiscovery()
+            }
+        }
+    }
 
     internal fun startDiscovery() {
         val uuid = selfUuid ?: return
@@ -525,7 +554,8 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
             selfUuid?.let { uuids.remove(it) }
             // A blacklisted device is not on this screen at all — the Settings screen is where
             // it can be found and let back in.
-            blockedDevices().forEach { uuids.remove(it.uuid) }
+            blockedUuids = blockedDevices().mapTo(mutableSetOf()) { it.uuid }
+            uuids.removeAll(blockedUuids)
 
             val rows = uuids.map { uuid ->
                 val discovered = devices.firstOrNull { it.uuid == uuid }
@@ -728,6 +758,9 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
 
     private fun blockedDao() = MeshDatabase.getInstance(this).blockedDeviceDao()
 
+    internal fun isBlockedInList(row: DeviceRow): Boolean =
+        row.uuid in blockedUuids || (row.ipAddress.isNotBlank() && "lan:${row.ipAddress}" in blockedUuids)
+
     /** Whether this device is blacklisted. Passed into every pairing attempt, incoming and
      * outgoing, so a blocked peer is hung up on as soon as it says who it is. */
     private suspend fun isDeviceBlocked(uuid: String): Boolean =
@@ -740,8 +773,8 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     /** Blocks the device, after confirmation: the live session (or the attempt still being made)
      * ends, the pairing and the chat go the way [unpairDevice] takes them, and the device drops
      * off the Devices screen until it is let back in from Settings. */
-    internal fun blacklistDevice(uuid: String) {
-        val row = deviceRows.firstOrNull { it.uuid == uuid } ?: return
+    internal fun blacklistDevice(row: DeviceRow) {
+        val uuid = if (!row.hasMesh && row.ipAddress.isNotBlank()) "lan:${row.ipAddress}" else row.uuid
         lifecycleScope.launch {
             val confirmed = PinConfirmDialog.show(
                 this@MainActivity, "Blacklist",
