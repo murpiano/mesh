@@ -21,6 +21,8 @@ import com.mesh.core.ChatMessage
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 
 /**
  * One device's chat section, shown inside its [DeviceFragment] page (raw/design/2.jpg). Always
@@ -43,6 +45,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat) {
     private var hintText: TextView? = null
     private var inputEditText: EditText? = null
     private var sendButton: TextView? = null
+    private var clipboardStatusJob: Job? = null
     private lateinit var adapter: ChatMessageAdapter
 
     private val mainActivity: MainActivity get() = requireActivity() as MainActivity
@@ -86,15 +89,23 @@ class ChatFragment : Fragment(R.layout.fragment_chat) {
         }
 
         hintText = view.findViewById(R.id.notConnectedHint)
+        val viewScope = viewLifecycleOwner.lifecycleScope
         view.findViewById<Button>(R.id.getClipboardButton).setOnClickListener { button ->
-            viewLifecycleOwner.lifecycleScope.launch {
+            viewScope.launch {
                 val status = view.findViewById<TextView>(R.id.clipboardStatus)
+                clipboardStatusJob?.cancel()
                 button.isEnabled = false; status.text = "Getting clipboard..."
                 try { mainActivity.takeClipboard(peerUuid); status.text = "Clipboard received." }
                 catch (_: TimeoutCancellationException) { status.text = "No reply. Open Mesh on the other device and try again." }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { status.text = if (e is java.io.IOException) e.message else "Cannot access the clipboard. Try again." }
-                finally { button.isEnabled = true }
+                finally {
+                    button.isEnabled = true
+                    clipboardStatusJob = viewScope.launch {
+                        delay(3000)
+                        status.text = ""
+                    }
+                }
             }
         }
         val input = view.findViewById<EditText>(R.id.chatInputEditText)

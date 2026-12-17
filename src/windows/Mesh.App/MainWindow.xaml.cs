@@ -113,6 +113,7 @@ public partial class MainWindow : Window, IPairingPrompt
 
     private readonly DarkPopup _popup;
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly DispatcherTimer _clipboardStatusTimer = new() { Interval = TimeSpan.FromSeconds(3) };
 
     // The device page currently shown, if any — independent of which single peer is actually
     // connected right now (_meshPeerUuid/_meshSession). The page shows that peer's persisted chat
@@ -228,6 +229,11 @@ public partial class MainWindow : Window, IPairingPrompt
         {
             _toastTimer.Stop();
             Toast.Visibility = Visibility.Collapsed;
+        };
+        _clipboardStatusTimer.Tick += (_, _) =>
+        {
+            _clipboardStatusTimer.Stop();
+            ClipboardStatusText.Text = "";
         };
 
         // Loaded once and cached for the window's lifetime.
@@ -2092,6 +2098,7 @@ public partial class MainWindow : Window, IPairingPrompt
         var session = _meshSession;
         var peer = _clipboardPeer;
         var peerId = _openPeerUuid;
+        _clipboardStatusTimer.Stop();
         GetClipboardButton.IsEnabled = false;
         ClipboardStatusText.Text = "Getting clipboard...";
         try
@@ -2109,7 +2116,11 @@ public partial class MainWindow : Window, IPairingPrompt
         catch (TimeoutException) { ClipboardStatusText.Text = "No reply. Open Mesh on the other device and try again."; }
         catch (OperationCanceledException) { ClipboardStatusText.Text = "Clipboard request cancelled."; }
         catch (Exception ex) { ClipboardStatusText.Text = ex is IOException ? ex.Message : "Cannot access the clipboard. Try again."; }
-        finally { GetClipboardButton.IsEnabled = true; }
+        finally
+        {
+            GetClipboardButton.IsEnabled = true;
+            _clipboardStatusTimer.Start();
+        }
     }
 
     private async Task<ControlPacket> ServeRemoteControlAsync(MeshSession session, string peerName,
@@ -2162,6 +2173,7 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
         _networkRefreshTimer.Stop();
+        _clipboardStatusTimer.Stop();
         _driveRefresh.Dispose();
         _trayIcon?.Dispose();
         _webDav?.Dispose();
