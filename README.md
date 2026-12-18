@@ -9,10 +9,10 @@
 Mesh connects Windows PCs and Android phones on the same local network. Pair them to chat, share each device's local folder, and cast a screen between supported devices.
 
 [![CI](https://github.com/murpiano/mesh/actions/workflows/ci.yml/badge.svg)](https://github.com/murpiano/mesh/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/murpiano/mesh?color=informational)](https://github.com/murpiano/mesh/releases/tag/v1.5.1)
+[![Release](https://img.shields.io/github/v/release/murpiano/mesh?color=informational)](https://github.com/murpiano/mesh/releases/tag/v1.6.0)
 [![License: MIT](https://img.shields.io/badge/license-MIT-informational)](LICENSE)
 
-[Download](https://github.com/murpiano/mesh/releases/tag/v1.5.1)&emsp;[Demo](https://murpiano.github.io/mesh/)
+[Download](https://github.com/murpiano/mesh/releases/tag/v1.6.0)&emsp;[Demo](https://murpiano.github.io/mesh/)
 
 [What you can do](#what-you-can-do)&emsp;[Install](#install)&emsp;[Rough edges](#rough-edges)
 
@@ -44,7 +44,7 @@ The apps can cast a screen between paired devices after the required system conf
 
 ## Install
 
-[Download](https://github.com/murpiano/mesh/releases/tag/v1.5.1)
+[Download](https://github.com/murpiano/mesh/releases/tag/v1.6.0)
 
 ### For users
 
@@ -52,9 +52,9 @@ Choose the file for your device. Each file installs or runs without internet acc
 
 | Device | File |
 |---|---|
-| Windows 10/11, x64 – installer | [Mesh-1.5.1-windows-x64-setup.exe](https://github.com/murpiano/mesh/releases/download/v1.5.1/Mesh-1.5.1-windows-x64-setup.exe) |
-| Windows 10/11, x64 – portable | [Mesh-1.5.1-windows-x64.exe](https://github.com/murpiano/mesh/releases/download/v1.5.1/Mesh-1.5.1-windows-x64.exe) |
-| Android 8.0 or newer | [Mesh-1.5.1-android.apk](https://github.com/murpiano/mesh/releases/download/v1.5.1/Mesh-1.5.1-android.apk) |
+| Windows 10/11, x64 – installer | [Mesh-1.6.0-windows-x64-setup.exe](https://github.com/murpiano/mesh/releases/download/v1.6.0/Mesh-1.6.0-windows-x64-setup.exe) |
+| Windows 10/11, x64 – portable | [Mesh-1.6.0-windows-x64.exe](https://github.com/murpiano/mesh/releases/download/v1.6.0/Mesh-1.6.0-windows-x64.exe) |
+| Android 8.0 or newer | [Mesh-1.6.0-android.apk](https://github.com/murpiano/mesh/releases/download/v1.6.0/Mesh-1.6.0-android.apk) |
 
 Run the Windows installer to add Mesh to the Start menu and Installed apps. The optional portable executable runs without installation. Install the APK on the phone. Windows may show a SmartScreen warning because the executable is unsigned. The Windows app can be set to launch at startup in Settings. Install a newer release over the existing app. A debug build is a separate Mesh Dev app with separate pairings.
 
