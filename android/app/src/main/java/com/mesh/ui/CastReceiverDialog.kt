@@ -87,5 +87,7 @@ class CastReceiverDialog(context: Context, peerName: String,
     }
     override fun surfaceCreated(holder: SurfaceHolder) { if (!surfaceStarted) { surfaceStarted = true; ready(holder.surface) } }
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-    override fun surfaceDestroyed(holder: SurfaceHolder) { stopped() }
+    // JPEG playback hides SurfaceView, which destroys its surface. The dialog remains active;
+    // dismissal and Activity.onStop own the cast stop path.
+    override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
 }
