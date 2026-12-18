@@ -21,7 +21,9 @@ enum class CastFrameType(val tag: Int) {
     CAPTURE_PAUSED(6),
     CAPTURE_RESUMED(7),
     /** Independently decodable desktop capture frame. */
-    VIDEO_JPEG(13);
+    VIDEO_JPEG(13),
+    AUDIO_PCM_CONFIG(14),
+    AUDIO_PCM_DATA(15);
 
     companion object {
         fun fromTag(tag: Int): CastFrameType =

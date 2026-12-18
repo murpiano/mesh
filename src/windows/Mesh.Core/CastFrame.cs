@@ -30,7 +30,10 @@ public enum CastFrameType : byte
     TerminalResize = 11,
     /// <summary>The program in the terminal ended; the payload is its exit code, big-endian i32.</summary>
     TerminalExit = 12,
-    VideoJpeg = 13
+    VideoJpeg = 13,
+    /// <summary>Sample rate (big-endian i32) and channel count for PCM16 loopback audio.</summary>
+    AudioPcmConfig = 14,
+    AudioPcmData = 15
 }
 
 /// <summary>

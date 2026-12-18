@@ -13,7 +13,7 @@ import java.nio.ByteBuffer
 /** Decoder resources have one owner/worker. Closing the socket unblocks a pending read. */
 class CastReceiver(
     identity: Pair<X509Certificate, PrivateKey>, fingerprint: String,
-    private val surface: Surface, private val scope: CoroutineScope,
+    surface: Surface?, private val scope: CoroutineScope,
     private val state: (String) -> Unit, private val size: (Int, Int) -> Unit,
     private val jpeg: (ByteArray) -> Unit,
     private val audioFailure: (String) -> Unit, private val ended: (String) -> Unit
@@ -24,6 +24,7 @@ class CastReceiver(
     @Volatile private var closed = false
     @Volatile private var channel: CastChannel? = null
     @Volatile var audioEnabled = false
+    @Volatile var outputSurface: Surface? = surface
     private var job: Job? = null
     private var watchdog: Job? = null
     @Volatile private var waitingSince = System.nanoTime()
@@ -87,6 +88,8 @@ class CastReceiver(
 
     private inner class Decoder : Closeable {
         private var video: MediaCodec? = null
+        private var videoConfig: CastCodecConfig.Video? = null
+        private var activeSurface: Surface? = null
         private var audio: MediaCodec? = null
         private var track: AudioTrack? = null
         private var waitingKey = true
@@ -95,6 +98,7 @@ class CastReceiver(
         private var audioBroken = false
 
         fun push(frame: CastFrame) {
+            rebindVideoSurface()
             when (frame.type) {
                 CastFrameType.VIDEO_JPEG -> {
                     firstPicture = true
@@ -103,20 +107,13 @@ class CastReceiver(
                 }
                 CastFrameType.VIDEO_CONFIG -> {
                     release(video); video = null; waitingKey = true; announced = false
-                    val config = CastCodecConfig.video(frame.payload)
-                    val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, config.width, config.height).apply {
-                        setByteBuffer("csd-0", ByteBuffer.wrap(config.sps))
-                        setByteBuffer("csd-1", ByteBuffer.wrap(config.pps))
-                        setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, CastFrame.MAX_PAYLOAD_BYTES)
-                    }
-                    video = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).also {
-                        try { it.configure(format, surface, null, 0); it.start() }
-                        catch (e: Exception) { release(it); throw e }
-                    }
-                    size(config.width, config.height)
+                    videoConfig = CastCodecConfig.video(frame.payload)
+                    configureVideo()
                 }
                 CastFrameType.VIDEO_KEY, CastFrameType.VIDEO_DELTA -> {
-                    val codec = video ?: throw IOException("Video arrived before its configuration.")
+                    if (videoConfig == null) throw IOException("Video arrived before its configuration.")
+                    if (frame.type == CastFrameType.VIDEO_KEY) firstPicture = true
+                    val codec = video ?: return
                     if (waitingKey && frame.type != CastFrameType.VIDEO_KEY) return
                     waitingKey = false
                     queue(codec, frame)
@@ -134,9 +131,46 @@ class CastReceiver(
                     }
                 }
                 CastFrameType.AUDIO_DATA -> if (!audioBroken) audioWork { audio?.let { queue(it, frame) } }
+                CastFrameType.AUDIO_PCM_CONFIG -> audioWork {
+                    release(audio); audio = null; releaseTrack(); audioBroken = false
+                    if (frame.payload.size != 5) throw IOException("Invalid PCM audio configuration.")
+                    val rate = ByteBuffer.wrap(frame.payload, 0, 4).int
+                    val channels = frame.payload[4].toInt() and 0xff
+                    track = createTrack(rate, channels)
+                }
+                CastFrameType.AUDIO_PCM_DATA -> if (!audioBroken && audioEnabled) audioWork {
+                    val player = track ?: return@audioWork
+                    if (muted) { player.play(); muted = false }
+                    if (player.write(frame.payload, 0, frame.payload.size, AudioTrack.WRITE_NON_BLOCKING) < 0)
+                        throw IOException("Audio playback failed.")
+                }
                 CastFrameType.CAPTURE_PAUSED -> state("Paused — return to the shared app on the sending device.")
                 CastFrameType.CAPTURE_RESUMED -> state("Receiving screen")
             }
+        }
+
+        private fun rebindVideoSurface() {
+            val next = outputSurface
+            if (next === activeSurface) return
+            release(video); video = null; waitingKey = true; announced = false
+            activeSurface = next
+            configureVideo()
+        }
+
+        private fun configureVideo() {
+            val config = videoConfig ?: return
+            val target = activeSurface ?: return
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,
+                config.width, config.height).apply {
+                setByteBuffer("csd-0", ByteBuffer.wrap(config.sps))
+                setByteBuffer("csd-1", ByteBuffer.wrap(config.pps))
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, CastFrame.MAX_PAYLOAD_BYTES)
+            }
+            video = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).also {
+                try { it.configure(format, target, null, 0); it.start() }
+                catch (e: Exception) { release(it); throw e }
+            }
+            size(config.width, config.height)
         }
 
         private fun queue(codec: MediaCodec, frame: CastFrame) {
@@ -154,6 +188,7 @@ class CastReceiver(
         }
 
         fun drain() {
+            rebindVideoSurface()
             video?.let { codec ->
                 val info = MediaCodec.BufferInfo()
                 repeat(32) {
@@ -183,12 +218,7 @@ class CastReceiver(
                         if (channels !in 1..2 || rate !in 8000..96000 ||
                             (f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) != AudioFormat.ENCODING_PCM_16BIT))
                             throw IOException("Unsupported decoded audio format.")
-                        val mask = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
-                        val minimum = AudioTrack.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT)
-                        if (minimum <= 0) throw IOException("Audio output unavailable.")
-                        track = AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
-                            .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(mask).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                            .setBufferSizeInBytes(maxOf(minimum, rate * channels * 2 / 10)).setTransferMode(AudioTrack.MODE_STREAM).build()
+                        track = createTrack(rate, channels)
                     } else if (output >= 0) {
                         try {
                             if (audioEnabled && info.size > 0) {
@@ -210,6 +240,18 @@ class CastReceiver(
                 release(audio); audio = null; releaseTrack(); audioBroken = true
                 audioFailure("Sound unavailable: ${e.message}. Video continues.")
             }
+        }
+        private fun createTrack(rate: Int, channels: Int): AudioTrack {
+            if (channels !in 1..2 || rate !in 8000..96000) throw IOException("Unsupported audio format.")
+            val mask = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
+            val minimum = AudioTrack.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT)
+            if (minimum <= 0) throw IOException("Audio output unavailable.")
+            return AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(mask)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                .setBufferSizeInBytes(maxOf(minimum, rate * channels * 2 / 5))
+                .setTransferMode(AudioTrack.MODE_STREAM).build()
         }
         private fun release(codec: MediaCodec?) { runCatching { codec?.stop() }; runCatching { codec?.release() } }
         private fun releaseTrack() { runCatching { track?.pause() }; runCatching { track?.flush() }; runCatching { track?.release() }; track = null; muted = true }

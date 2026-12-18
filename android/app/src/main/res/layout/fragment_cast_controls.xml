@@ -71,7 +71,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Send this phone's sound"
+                android:text="@string/cast_sound"
                 android:textColor="@color/text_primary"
                 android:textSize="15sp"/>
 

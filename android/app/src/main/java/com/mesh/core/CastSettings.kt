@@ -46,7 +46,7 @@ data class CastPlacement(
 
 /**
  * Everything about a running cast that either device can change: how the picture is encoded,
- * whether audio comes with it, and where the receiving device shows it. The whole record is
+ * whether audio comes with it, and the monitor used for display or source. The whole record is
  * replicated on every change from whichever side made it (last write wins) — it is small and
  * changes only when a human moves a control, so there is nothing to merge.
  *

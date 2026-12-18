@@ -62,7 +62,8 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls) {
     private var chosenTechnology = 0
     private val castNames = listOf("Mesh screen", "Google Cast", "Miracast")
     private fun available(index: Int): Boolean = when (index) {
-        0 -> mainActivity.peerSupportsCast(peerUuid) && mainActivity.isActivePeer(peerUuid)
+        0 -> mainActivity.isReceivingMinimized(peerUuid) ||
+            (mainActivity.peerSupportsCast(peerUuid) && mainActivity.isActivePeer(peerUuid))
         1 -> arguments?.getString("googleRoute") != null
         else -> arguments?.getString("systemRoute") != null
     }
@@ -105,6 +106,10 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls) {
         }
 
         toggleButton?.setOnClickListener {
+            if (mainActivity.isReceivingMinimized(peerUuid)) {
+                mainActivity.resumeReceiving()
+                return@setOnClickListener
+            }
             when (chosenTechnology) {
                 0 -> if (mainActivity.isCasting(peerUuid)) mainActivity.stopCast() else mainActivity.startCast(peerUuid)
                 1 -> arguments?.getString("googleRoute")?.let { mainActivity.googleCast?.open(it) }
@@ -163,15 +168,18 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls) {
             return
         }
         val casting = mainActivity.isCasting(peerUuid)
+        val receiving = mainActivity.isReceivingMinimized(peerUuid)
         val settings = current()
 
         stateText?.text = when {
+            receiving -> "${arguments?.getString("peerName")} is casting to this phone."
             !casting -> "This phone's screen can be shown on ${mainActivity.peerDisplayName()}."
             settings == null -> "Starting the cast..."
             else -> "This phone's screen is on ${mainActivity.peerDisplayName()}." +
                 mainActivity.castAudioError.takeIf { it.isNotBlank() }?.let { "\n$it Video continues." }.orEmpty()
         }
-        toggleButton?.text = if (casting) "Stop casting" else "Cast this screen"
+        toggleButton?.text = if (receiving) getString(R.string.continue_watching)
+            else if (casting) getString(R.string.stop_casting) else getString(R.string.cast_this_screen)
         settingsGroup?.visibility = if (casting && settings != null) View.VISIBLE else View.GONE
         if (settings == null) return
 

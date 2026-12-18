@@ -15,8 +15,10 @@ public partial class CastControls : UserControl
     private IReadOnlyList<CastMonitor>? _monitors;
     private readonly List<(RadioButton Button, CastPlacementMode Mode, string Monitor)> _choices = new();
     public event Action<Func<CastSettings, CastSettings>>? SettingsChanged;
-    public event Action? StopRequested;
     public CastControls() => InitializeComponent();
+
+    public void SetLanguage(bool russian) => AudioCheck.Content =
+        russian ? "Транслировать звук" : "Cast sound";
 
     public void Render(CastSettings settings)
     {
@@ -74,5 +76,4 @@ public partial class CastControls : UserControl
     {
         if (!_rendering) SettingsChanged?.Invoke(s => s with { Audio = AudioCheck.IsChecked == true });
     }
-    private void StopClicked(object sender, RoutedEventArgs e) => StopRequested?.Invoke();
 }

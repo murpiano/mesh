@@ -21,7 +21,8 @@ public sealed record DeviceRow(
     int Port,
     bool IsHighlighted,
     bool SupportsCast,
-    bool SupportsJpeg = false)
+    bool SupportsJpeg = false,
+    bool IsReceivingMinimized = false)
 {
     public static bool UseRussian { get; set; }
     public bool IsLanOnly => Uuid.StartsWith("lan:", StringComparison.Ordinal);
