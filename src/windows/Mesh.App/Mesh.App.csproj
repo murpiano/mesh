@@ -5,6 +5,7 @@
     <!-- The H.264 decoder that is already part of Windows, reached through managed interop.
          Bundling a decoder instead would add tens of megabytes to the single-file release. -->
     <PackageReference Include="Vortice.MediaFoundation" Version="3.8.3" />
+    <PackageReference Include="NAudio" Version="2.4.0" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Resources\signature.png" />

@@ -178,6 +178,17 @@
                                                         <DataTrigger Binding="{Binding SupportsCast}" Value="True">
                                                             <Setter Property="Visibility" Value="Visible"/>
                                                         </DataTrigger>
+                                                        <DataTrigger Binding="{Binding IsReceivingMinimized}" Value="True">
+                                                            <Setter Property="Fill" Value="#FFD65A"/>
+                                                            <DataTrigger.EnterActions>
+                                                                <BeginStoryboard>
+                                                                    <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+                                                                        <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0.45" To="1"
+                                                                                         Duration="0:0:1.4"/>
+                                                                    </Storyboard>
+                                                                </BeginStoryboard>
+                                                            </DataTrigger.EnterActions>
+                                                        </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </Path.Style>
@@ -388,6 +399,17 @@
                     <Button Name="StartCastButton" Content="Cast this screen" Style="{StaticResource TextButton}"
                             MinHeight="44" Margin="0,16,0,0" Click="StartCastButton_Click"/>
                     <local:CastControls x:Name="CastControlsPanel" Margin="0,20,0,0"/>
+                    <StackPanel x:Name="OutboundCastControlsPanel" Margin="0,20,0,0" Visibility="Collapsed">
+                        <TextBlock x:Name="OutboundQualityLabel" Foreground="{DynamicResource TextPrimary}" FontSize="14" Margin="0,0,0,6"/>
+                        <Slider x:Name="OutboundQualitySlider" Minimum="0" Maximum="100" TickFrequency="1"
+                                IsSnapToTickEnabled="True" ValueChanged="OutboundQualityChanged" AutomationProperties.Name="Cast quality"/>
+                        <TextBlock Text="Screen to share" Foreground="{DynamicResource TextPrimary}" FontSize="14" Margin="0,18,0,4"/>
+                        <ComboBox x:Name="OutboundMonitorSelect" MinHeight="44" Style="{StaticResource DarkComboBox}"
+                                  SelectionChanged="OutboundMonitorChanged" AutomationProperties.Name="Screen to share"/>
+                        <CheckBox x:Name="OutboundAudioCheck" Content="Cast sound" FontSize="14"
+                                  Foreground="{DynamicResource TextPrimary}" Margin="0,18,0,0"
+                                  Checked="OutboundAudioChanged" Unchecked="OutboundAudioChanged"/>
+                    </StackPanel>
                 </StackPanel>
 
                 <!-- Explorer section (Android: fragment_explorer.xml) -->

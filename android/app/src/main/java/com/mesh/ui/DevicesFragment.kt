@@ -3,6 +3,7 @@ package com.mesh.ui
 import android.content.ActivityNotFoundException
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.provider.Settings
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -15,6 +16,8 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ListView
 import android.widget.TextView
+import android.animation.ValueAnimator
+import android.animation.ArgbEvaluator
 import androidx.fragment.app.Fragment
 import com.mesh.R
 
@@ -83,6 +86,13 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
     }
 
     override fun onDestroyView() {
+        listView?.let { list ->
+            for (index in 0 until list.childCount) {
+                val icon = list.getChildAt(index).findViewById<ImageView>(R.id.deviceCastButton)
+                (icon.getTag(R.id.deviceCastButton) as? ValueAnimator)?.cancel()
+                icon.setTag(R.id.deviceCastButton, null)
+            }
+        }
         castDialog?.dismiss()
         castDialog = null
         systemVideoRoutes?.stop()
@@ -250,8 +260,26 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
                 column.layoutParams = column.layoutParams.apply { width = columnWidthPx }
             }
             view.findViewById<ImageView>(R.id.deviceCastButton).apply {
-                visibility = if (row.hasCastOption) View.VISIBLE else View.GONE
-                contentDescription = "Casting available on ${row.name}"
+                (getTag(R.id.deviceCastButton) as? ValueAnimator)?.cancel()
+                setTag(R.id.deviceCastButton, null)
+                val minimized = mainActivity.isReceivingMinimized(row.uuid)
+                visibility = if (row.hasCastOption || minimized) View.VISIBLE else View.GONE
+                contentDescription = if (minimized) "${row.name} is casting. Tap the device to watch."
+                    else "Casting available on ${row.name}"
+                val neutral = context.getColor(R.color.text_secondary)
+                if (minimized && ValueAnimator.areAnimatorsEnabled()) {
+                    val amber = 0xFFFFD65A.toInt()
+                    imageTintList = ColorStateList.valueOf(amber)
+                    ValueAnimator.ofObject(ArgbEvaluator(), amber, neutral).apply {
+                        duration = 1400
+                        repeatMode = ValueAnimator.REVERSE
+                        repeatCount = ValueAnimator.INFINITE
+                        addUpdateListener { imageTintList = ColorStateList.valueOf(it.animatedValue as Int) }
+                        start()
+                        setTag(R.id.deviceCastButton, this)
+                    }
+                } else imageTintList = ColorStateList.valueOf(
+                    if (minimized) 0xFFFFD65A.toInt() else neutral)
             }
             stateText.setOnClickListener {
                 val inactive = if (row.isPaired) mainActivity.getString(R.string.trusted)

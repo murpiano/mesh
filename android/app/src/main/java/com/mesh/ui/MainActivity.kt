@@ -2,6 +2,9 @@ package com.mesh.ui
 
 import android.Manifest
 import android.app.AlertDialog
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -16,6 +19,7 @@ import android.net.NetworkRequest
 import android.os.Build
 import android.os.Environment
 import android.os.Bundle
+import android.provider.Settings
 import android.provider.DocumentsContract
 import android.util.DisplayMetrics
 import android.view.View
@@ -24,6 +28,7 @@ import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.app.NotificationCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.mesh.BuildConfig
@@ -54,6 +59,7 @@ import java.net.InetAddress
  * on its IO threads and are marshalled onto Main via lifecycleScope.launch(Dispatchers.Main).
  */
 class MainActivity : AppCompatActivity(), PairingPrompt {
+    private var appVisible = false
     private var lastUiMode = 0
     private var lastLocale = ""
     internal var googleCast: GoogleCastUi? = null
@@ -421,22 +427,38 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     }
 
     override fun onStop() {
+        appVisible = false
         googleCast?.controller?.setVisible(false)
-        stopReceiving("The receiver left Mesh.")
+        // Leaving Mesh hides the picture, but the paired media socket keeps receiving.
+        receiverDialog?.minimize()
         super.onStop()
     }
 
     override fun onStart() {
         super.onStart()
+        appVisible = true
         googleCast?.controller?.setVisible(true)
     }
 
     override fun onResume() {
         super.onResume()
+        if (intent?.action == ACTION_RESUME_RECEIVER) {
+            intent.action = null
+            resumeReceiving()
+        }
         if (::discovery.isInitialized && selfUuid != null) scheduleNetworkRefresh()
         val peer = meshPeerUuid
         if (mirrorJob?.isActive != true && peer != null && remoteSharingEnabled(peer))
             startFolderMirror()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == ACTION_RESUME_RECEIVER) {
+            intent.action = null
+            resumeReceiving()
+        }
     }
 
     private fun showFragment(fragment: Fragment) {
@@ -560,16 +582,20 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
             val rows = uuids.map { uuid ->
                 val discovered = devices.firstOrNull { it.uuid == uuid }
                 val record = pairedByUuid[uuid]
+                val connected = record != null && meshPeerUuid == uuid &&
+                    meshSession?.state == MeshSessionState.CONNECTED
                 DeviceRow(
                     uuid = uuid,
                     name = discovered?.name ?: record?.name ?: uuid,
                     isOnline = discovered != null,
                     isPaired = record != null,
-                    isConnectedNow = record != null && meshPeerUuid == uuid && meshSession?.state == MeshSessionState.CONNECTED,
+                    isConnectedNow = connected,
                     isConnecting = connectingUuid == uuid,
                     ipAddress = discovered?.ipAddress ?: record?.lastIp ?: "",
                     port = discovered?.port ?: if (record?.lastIp?.isNotBlank() == true) 59330 else 0,
-                    supportsCast = discovered?.let { it.supportsCastReceiver || (it.platform == "windows" && it.supportsCast) } == true,
+                    supportsCast = connected || discovered?.let {
+                        it.supportsCastReceiver || (it.platform == "windows" && it.supportsCast)
+                    } == true,
                     isTelevision = discovered?.platform == "android-tv"
                 )
             }.sortedBy { it.name.lowercase() }
@@ -1576,6 +1602,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     }
 
     private var receivingId: String? = null
+    private var receivingPeerUuid: String? = null
     internal var lastCastResult = ""
         private set
     internal val isTelevision: Boolean get() = resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
@@ -1583,6 +1610,35 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     private var receiver: CastReceiver? = null
     private var receiverDialog: CastReceiverDialog? = null
     private var receivingSettings: CastSettings? = null
+    private val receiverNotificationId = 3
+    private val receiverChannelId = "mesh_incoming_cast"
+    private val ACTION_RESUME_RECEIVER = "com.mesh.action.RESUME_RECEIVER"
+
+    internal fun isReceivingMinimized(uuid: String): Boolean =
+        receivingId != null && receivingPeerUuid == uuid && receiverDialog?.isViewing == false
+
+    internal fun resumeReceiving() {
+        receiverDialog?.show()
+        devicesFragment()?.renderDeviceList()
+        refreshCastControls()
+    }
+
+    private fun notifyIncomingCast(peerName: String) {
+        val manager = getSystemService(NotificationManager::class.java)
+        if (manager.getNotificationChannel(receiverChannelId) == null)
+            manager.createNotificationChannel(NotificationChannel(receiverChannelId,
+                "Incoming Mesh cast", NotificationManager.IMPORTANCE_HIGH))
+        val intent = Intent(this, MainActivity::class.java)
+            .setAction(ACTION_RESUME_RECEIVER)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pending = PendingIntent.getActivity(this, 3, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        manager.notify(receiverNotificationId, NotificationCompat.Builder(this, receiverChannelId)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Mesh — $peerName")
+            .setContentText("Screen sharing is active. Tap to watch.")
+            .setContentIntent(pending).setOngoing(true).build())
+    }
 
     private fun sendReceiver(message: MeshMessage) {
         val session = receivingSession ?: return
@@ -1595,51 +1651,86 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
 
     private suspend fun receiveCast(message: CastStart, peerUuid: String, peerName: String, session: MeshSession) {
         if (receivingId == message.castId && receivingSession === session) return
-        if (receivingId != null || castId != null || !hasWindowFocus() || message.castId.isBlank()) {
+        if (receivingId != null || castId != null || message.castId.isBlank()) {
             withContext(Dispatchers.IO) { runCatching { session.send(CastStop(message.castId, "Open Mesh on the receiver and stop any current cast first.")) } }
             return
         }
         // Reserve before a suspending database read: concurrent offers cannot open two receivers.
-        receivingId = message.castId; receivingSession = session
+        receivingId = message.castId; receivingSession = session; receivingPeerUuid = peerUuid
         lastCastResult = ""; devicesFragment()?.renderStatus()
         val fingerprint = try { dao().findByUuid(peerUuid)?.fingerprint } catch (_: Exception) { null }
         val identityPair = identity
         if (receivingId != message.castId || receivingSession !== session) return
-        if (fingerprint == null || identityPair == null || session !== meshSession || !hasWindowFocus()) {
+        if (fingerprint == null || identityPair == null || session !== meshSession) {
             stopReceiving("Pair this device again and keep Mesh open."); return
         }
         // The authenticated, paired control session authorizes receiving without another prompt.
+        val wasVisible = appVisible
         val metrics = screenMetrics()
         receivingSettings = CastSettings(50, false,
             CastPlacement(CastPlacementMode.FULLSCREEN, "screen", 0, 0, 0, 0),
             listOf(CastMonitor("screen", "This screen", metrics.widthPixels, metrics.heightPixels, true)))
+        var receiverSurface: android.view.Surface? = null
         val dialog = CastReceiverDialog(this, peerName,
-            ready = { surface ->
-                if (receivingId == message.castId && session === meshSession && receiver == null) {
-                    try {
-                        val active = CastReceiver(identityPair, fingerprint, surface, lifecycleScope,
-                            state = { text -> runOnUiThread { if (receivingId == message.castId) receiverDialog?.showState(text) } },
-                            size = { w, h -> runOnUiThread { if (receivingId == message.castId) receiverDialog?.videoSize(w, h) } },
-                            jpeg = { bytes -> runOnUiThread { if (receivingId == message.castId) receiverDialog?.showJpeg(bytes) } },
-                            audioFailure = { text -> runOnUiThread { if (receivingId == message.castId) { receiverDialog?.setSound(false); receiverDialog?.showAudioError(text) } } },
-                            ended = { text -> runOnUiThread { if (receivingId == message.castId) stopReceiving(text) } })
-                        receiver = active
-                        active.start()
-                        sendReceiver(CastSettingsUpdate(message.castId, receivingSettings!!))
-                        sendReceiver(CastReady(message.castId, active.port, active.token))
-                    } catch (e: Exception) { stopReceiving("Cannot start receiver: ${e.message}") }
-                }
-            },
+            surfaceAvailable = { surface -> receiverSurface = surface; receiver?.outputSurface = surface },
             stopped = { if (receivingId == message.castId) stopReceiving("The receiver stopped the cast.") },
+            minimized = {
+                devicesFragment()?.renderDeviceList()
+                refreshCastControls()
+            },
             sound = { enabled ->
                 if (receivingId == message.castId) {
                     receiver?.audioEnabled = enabled
                     receivingSettings = receivingSettings?.copy(audio = enabled)
-                    receivingSettings?.let { sendReceiver(CastSettingsUpdate(message.castId, it)) }
+                    receivingSettings?.let { receiverDialog?.renderSettings(it); sendReceiver(CastSettingsUpdate(message.castId, it)) }
+                }
+            },
+            settingsChanged = { next ->
+                if (receivingId == message.castId) {
+                    receivingSettings = next
+                    receiverDialog?.renderSettings(next)
+                    sendReceiver(CastSettingsUpdate(message.castId, next))
                 }
             })
         receiverDialog = dialog
-        dialog.show()
+        try { dialog.show() }
+        catch (e: Exception) {
+            stopReceiving("Cannot open the receiver: ${e.message}")
+            return
+        }
+        receivingSettings?.let(dialog::renderSettings)
+        try {
+            val active = CastReceiver(identityPair, fingerprint, receiverSurface, lifecycleScope,
+                state = { text -> runOnUiThread { if (receivingId == message.castId) receiverDialog?.showState(text) } },
+                size = { w, h -> runOnUiThread { if (receivingId == message.castId) receiverDialog?.videoSize(w, h) } },
+                jpeg = { bytes -> runOnUiThread { if (receivingId == message.castId) receiverDialog?.showJpeg(bytes) } },
+                audioFailure = { text -> runOnUiThread { if (receivingId == message.castId) { receiverDialog?.setSound(false); receiverDialog?.showAudioError(text) } } },
+                ended = { text -> runOnUiThread { if (receivingId == message.castId) stopReceiving(text) } })
+            receiver = active
+            active.start()
+            sendReceiver(CastSettingsUpdate(message.castId, receivingSettings!!))
+            sendReceiver(CastReady(message.castId, active.port, active.token))
+        } catch (e: Exception) {
+            stopReceiving("Cannot start receiver: ${e.message}")
+            return
+        }
+        runCatching { notifyIncomingCast(peerName) }
+            .onFailure { DebugLog.write("Incoming cast notification unavailable: ${it.message}") }
+        if (!wasVisible) {
+            if (Settings.canDrawOverlays(this)) {
+                runCatching {
+                    startActivity(Intent(this, MainActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                }.onFailure { DebugLog.write("Cannot open incoming cast over other apps: ${it.message}") }
+                lifecycleScope.launch {
+                    delay(1200)
+                    if (receivingId == message.castId && !appVisible) dialog.minimize()
+                }
+            } else dialog.minimize()
+        }
+        devicesFragment()?.renderDeviceList()
+        refreshCastControls()
         lifecycleScope.launch {
             delay(30_000)
             if (receivingId == message.castId && receiver == null) stopReceiving("The receiving request timed out. Start casting again.")
@@ -1649,10 +1740,13 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     private fun updateReceiving(settings: CastSettings) {
         val id = receivingId ?: return
         val current = receivingSettings ?: return
-        // This receiver owns its display and local audio consent; remote settings cannot unmute it.
-        val corrected = settings.copy(audio = current.audio && settings.audio, placement = current.placement, monitors = current.monitors)
+        // The sender owns the source monitor list; the receiver owns local audio focus.
+        val allowedAudio = if (settings.audio != current.audio)
+            receiverDialog?.setSound(settings.audio, notify = false) ?: false
+        else current.audio
+        val corrected = settings.copy(audio = allowedAudio)
         receivingSettings = corrected
-        if (!corrected.audio && current.audio) receiverDialog?.setSound(false)
+        receiverDialog?.renderSettings(corrected)
         receiver?.audioEnabled = corrected.audio
         if (corrected != settings) sendReceiver(CastSettingsUpdate(id, corrected))
     }
@@ -1660,9 +1754,12 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     private fun stopReceiving(reason: String, notifyPeer: Boolean = true) {
         val id = receivingId ?: return
         val session = receivingSession
-        receivingId = null; receivingSession = null; receivingSettings = null
+        receivingId = null; receivingSession = null; receivingSettings = null; receivingPeerUuid = null
+        getSystemService(NotificationManager::class.java).cancel(receiverNotificationId)
         receiver?.close(); receiver = null
         receiverDialog?.dismiss(); receiverDialog = null
+        devicesFragment()?.renderDeviceList()
+        refreshCastControls()
         if (reason.isNotBlank()) { lastCastResult = reason; setStatus(reason) }
         if (notifyPeer && session != null) lifecycleScope.launch {
             withContext(Dispatchers.IO) { runCatching { session.send(CastStop(id, reason)) } }

@@ -18,6 +18,15 @@
     <string name="modified">Modified</string>
     <string name="share">Share</string>
     <string name="cast_this_screen">Cast this screen</string>
+    <string name="cast_sound">Cast sound</string>
+    <string name="screen_from_device">Screen from %1$s</string>
+    <string name="cast_settings">Cast settings</string>
+    <string name="show_cast_controls">Show cast controls</string>
+    <string name="screen_to_share">Screen to share</string>
+    <string name="minimize_viewing">Minimize viewing</string>
+    <string name="continue_watching">Continue watching</string>
+    <string name="stop_casting">Stop casting</string>
+    <string name="allow_opening_over_apps">Allow opening over other apps</string>
     <string name="allow_file_access">Allow file access</string>
     <string name="get_clipboard">Get clipboard</string>
     <string name="send">Send</string>

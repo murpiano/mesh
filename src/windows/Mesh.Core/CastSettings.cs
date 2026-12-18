@@ -13,12 +13,12 @@ public enum CastPlacementMode
     AllMonitors = 3
 }
 
-/// <summary>One monitor of the receiving device, as the sender sees it in its own controls. The
-/// receiver is the authority on this list — it sends it, and it corrects a placement that names
-/// a monitor that has since gone away.</summary>
+/// <summary>One monitor available to a cast. For phone-to-PC it belongs to the receiver and
+/// controls window placement; for PC-to-phone it belongs to the sender and selects the source.</summary>
 public sealed record CastMonitor(string Id, string Name, int Width, int Height, bool IsPrimary);
 
-/// <summary>Where the window sits. <see cref="X"/>/<see cref="Y"/>/<see cref="Width"/>/<see
+/// <summary>Where the receiver window sits, or which PC monitor is the outbound source.
+/// <see cref="X"/>/<see cref="Y"/>/<see cref="Width"/>/<see
 /// cref="Height"/> only mean anything in <see cref="CastPlacementMode.Window"/>; the other modes
 /// carry the last known rectangle so going back to a window restores it.</summary>
 public sealed record CastPlacement(CastPlacementMode Mode, string MonitorId, int X, int Y, int Width, int Height);

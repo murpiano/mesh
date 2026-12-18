@@ -15,7 +15,7 @@ namespace Mesh.App;
 /// <summary>
 /// The window one cast is shown in — its own window, not a page of the main one, so it can be
 /// thrown onto another monitor, made full screen or stretched across everything while Mesh
-/// itself stays where it is. Closing it ends the cast.
+/// itself stays where it is. Closing the viewing window minimizes it.
 /// </summary>
 public partial class CastWindow : Window
 {
@@ -29,17 +29,25 @@ public partial class CastWindow : Window
     private readonly Stopwatch _statistics = Stopwatch.StartNew();
     private CastPlacementMode _mode = CastPlacementMode.Window;
     private bool _capturePaused;
+    public bool IsViewing => IsVisible && WindowState != WindowState.Minimized;
+    public event Action? ViewingChanged;
 
     /// <summary>Raised when the decoder gives up; the session turns this into a stop.</summary>
     public event Action<string>? DecodeFailed;
     public event Action<Func<CastSettings, CastSettings>>? SettingsChanged;
-    public event Action? StopRequested;
+    private bool _allowClose;
 
     public CastWindow(string peerName)
     {
         InitializeComponent();
+        SettingsPanel.SetLanguage(DeviceRow.UseRussian);
         SettingsPanel.SettingsChanged += change => SettingsChanged?.Invoke(change);
-        SettingsPanel.StopRequested += () => StopRequested?.Invoke();
+        Closing += (_, e) =>
+        {
+            if (_allowClose) return;
+            e.Cancel = true;
+            MinimizeViewing();
+        };
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.R) { RotatePicture(); e.Handled = true; }
@@ -60,6 +68,7 @@ public partial class CastWindow : Window
             DecodeFailed?.Invoke(reason);
         });
         CompositionTarget.Rendering += RenderLatest;
+        StateChanged += (_, _) => ViewingChanged?.Invoke();
         VideoViewport.SizeChanged += (_, _) => UpdateOutputBounds();
         DpiChanged += (_, _) => UpdateOutputBounds();
         Closed += (_, _) =>
@@ -191,6 +200,29 @@ public partial class CastWindow : Window
         UpdateOutputBounds();
     }
     private void SettingsClicked(object sender, RoutedEventArgs e) => SettingsPopup.IsOpen = !SettingsPopup.IsOpen;
+    private void MinimizeViewing()
+    {
+        SettingsPopup.IsOpen = false;
+        Topmost = false;
+        WindowState = WindowState.Minimized;
+    }
+    private void MinimizeClicked(object sender, RoutedEventArgs e) => MinimizeViewing();
+
+    public void CloseSession()
+    {
+        _allowClose = true;
+        Close();
+    }
+
+    public void ResumeViewing(CastSettings settings)
+    {
+        WindowState = WindowState.Normal;
+        ApplyPlacement(settings.Placement, settings.Monitors);
+        Show();
+        Topmost = true;
+        Activate();
+        ViewingChanged?.Invoke();
+    }
 
     /// <summary>Shows a line instead of a picture: waiting, reconnecting, or why a cast
     /// ended.</summary>
@@ -210,6 +242,9 @@ public partial class CastWindow : Window
         SettingsPopup.IsOpen = false;
         var applied = CastSettings.CorrectPlacement(placement, monitors);
         _mode = applied.Mode;
+        // Settings can change while viewing is minimized. Keep the stream minimized until
+        // the receiver explicitly resumes; ResumeViewing applies the latest placement.
+        if (WindowState == WindowState.Minimized) return applied;
 
         switch (applied.Mode)
         {
@@ -230,9 +265,13 @@ public partial class CastWindow : Window
                 break;
             default:
                 WindowStyle = WindowStyle.SingleBorderWindow;
-                WindowState = WindowState.Normal;
                 if (applied.Width > 0 && applied.Height > 0)
+                {
+                    WindowState = WindowState.Normal;
                     MoveToPhysical((applied.X, applied.Y, applied.Width, applied.Height));
+                }
+                else
+                    WindowState = WindowState.Maximized;
                 break;
         }
 

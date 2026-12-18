@@ -5,12 +5,10 @@
         <TextBlock x:Name="QualityLabel" Foreground="{DynamicResource TextPrimary}" FontSize="14" Margin="0,0,0,6"/>
         <Slider x:Name="QualitySlider" Minimum="0" Maximum="100" TickFrequency="1"
                 IsSnapToTickEnabled="True" ValueChanged="QualityChanged" AutomationProperties.Name="Cast quality"/>
-        <CheckBox x:Name="AudioCheck" Content="Play the phone's sound here" FontSize="14"
+        <CheckBox x:Name="AudioCheck" Content="Cast sound" FontSize="14"
                   Foreground="{DynamicResource TextPrimary}" Margin="0,16,0,0"
                   Checked="AudioChanged" Unchecked="AudioChanged"/>
         <TextBlock Text="Where this PC shows it" Foreground="{DynamicResource TextPrimary}" FontSize="14" Margin="0,18,0,4"/>
         <StackPanel x:Name="PlacementList"/>
-        <Button Content="Stop the cast" Style="{StaticResource TextButton}" HorizontalAlignment="Left"
-                Margin="0,18,0,0" Click="StopClicked"/>
     </StackPanel>
 </UserControl>

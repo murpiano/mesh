@@ -130,6 +130,8 @@ public partial class MainWindow : Window, IPairingPrompt
     private string? _outboundCastId;
     private CancellationTokenSource? _outboundCastStop;
     private bool _outboundCastReady;
+    private CastSettings? _outboundCastSettings;
+    private bool _outboundRendering;
 
     // All pairing work is marshalled onto the UI thread, so a plain flag is enough to keep
     // a double-click or an incoming connection from racing an attempt already in flight.
@@ -221,7 +223,6 @@ public partial class MainWindow : Window, IPairingPrompt
         catch (Exception ex) { DebugLog.Write("Startup setting: " + ex); }
         Title = MeshApp.Name;
         CastControlsPanel.SettingsChanged += SendCastSettings;
-        CastControlsPanel.StopRequested += StopCastFromPc;
         DeviceListBox.ItemsSource = _deviceRows;
         BlockedListBox.ItemsSource = _blockedRows;
         ChatListBox.ItemsSource = _chatRows;
@@ -428,6 +429,8 @@ public partial class MainWindow : Window, IPairingPrompt
         DevicesStateHeading.Text = ru ? "Состояние" : "State";
         ExplorerSection.SetLanguage(ru);
         DeviceRow.UseRussian = ru;
+        CastControlsPanel.SetLanguage(ru);
+        OutboundAudioCheck.Content = ru ? "Транслировать звук" : "Cast sound";
         LanguageRu.Tag = ru ? "active" : null;
         LanguageEn.Tag = ru ? null : "active";
     }
@@ -686,6 +689,19 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         if (_meshSession?.State != MeshSessionState.Connected || _meshPeerUuid != row.Uuid) return;
         if (_castSession != null) { ShowToast("Stop the incoming cast first."); return; }
+        // Take whatever the person picked in the outbound controls before starting; only the
+        // monitor list is refreshed, since screens can change between two casts.
+        var monitors = OutboundMonitors();
+        var selected = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors.FirstOrDefault();
+        if (selected == null) { ShowToast("No display is available."); return; }
+        var preset = _outboundCastSettings ?? DefaultOutboundCastSettings();
+        var monitorId = preset.Placement.MonitorId;
+        if (monitorId.Length == 0 || monitors.All(m => m.Id != monitorId)) monitorId = selected.Id;
+        _outboundCastSettings = preset with
+        {
+            Placement = preset.Placement with { MonitorId = monitorId },
+            Monitors = monitors
+        };
         _outboundCastId = Guid.NewGuid().ToString();
         _outboundCastReady = false;
         _outboundCastStop = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
@@ -714,6 +730,7 @@ public partial class MainWindow : Window, IPairingPrompt
         var id = _outboundCastId;
         if (id == null) return;
         _outboundCastId = null;
+        _outboundCastSettings = null;
         _outboundCastReady = false;
         _outboundCastStop?.Cancel();
         _outboundCastStop?.Dispose();
@@ -736,8 +753,16 @@ public partial class MainWindow : Window, IPairingPrompt
             using var channel = await CastChannel.ConnectAsync(_identity, _meshPeerEndpoint.Ip,
                 message.Port, message.Token, stop.Token, expectedFingerprint: fingerprint);
             if (_outboundCastId != message.CastId) return;
+            if (_outboundCastSettings is { } settings)
+                await session.SendAsync(new CastSettingsMessage(message.CastId, settings));
             ShowToast("Sharing this PC's screen.");
-            await DesktopCaster.RunAsync(channel, stop.Token);
+            await DesktopCaster.RunAsync(channel, () => Volatile.Read(ref _outboundCastSettings), reason =>
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (_outboundCastId != message.CastId) return;
+                    UpdateOutboundCastSettings(s => s with { Audio = false });
+                    ShowToast("System sound unavailable: " + reason);
+                }), stop.Token);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         catch (Exception ex) { ShowToast("Cast stopped: " + ex.Message); }
@@ -822,6 +847,7 @@ public partial class MainWindow : Window, IPairingPrompt
         ChatInputBox.IsEnabled = isActive;
         SendButton.IsEnabled = isActive;
         NotConnectedHint.Visibility = isActive ? Visibility.Collapsed : Visibility.Visible;
+        if (CastSection.Visibility == Visibility.Visible) RefreshCastSection();
     }
 
     /// <summary>Reloads the open device page's messages from <see cref="ChatHistoryStore"/>. A
@@ -1076,8 +1102,9 @@ public partial class MainWindow : Window, IPairingPrompt
             var port = isOnline ? discovered!.Port : isPaired && ip.Length > 0 ? 59330 : 0;
             return new DeviceRow(uuid, name, isOnline, isPaired, isConnectedNow, isConnecting, ip, port,
                 IsHighlighted: _highlightedDeviceUuid == uuid,
-                SupportsCast: isOnline && discovered!.SupportsCast,
-                SupportsJpeg: isOnline && discovered!.SupportsJpeg);
+                SupportsCast: isConnectedNow || (isOnline && discovered!.SupportsCast),
+                SupportsJpeg: isConnectedNow || (isOnline && discovered!.SupportsJpeg),
+                IsReceivingMinimized: _castSession?.PeerUuid == uuid && !_castSession.Window.IsViewing);
         })
         .ToList();
         var knownIps = rows.Select(r => r.IpAddress).Where(ip => ip.Length > 0).ToHashSet();
@@ -1796,7 +1823,8 @@ public partial class MainWindow : Window, IPairingPrompt
     private void RefreshCastSection()
     {
         var row = _deviceRows.FirstOrDefault(r => r.Uuid == _openPeerUuid);
-        var meshAvailable = row?.SupportsCast == true && row.SupportsJpeg && row.IsConnectedNow;
+        var meshAvailable = _castSession?.PeerUuid == _openPeerUuid ||
+            row?.SupportsCast == true && row.SupportsJpeg && row.IsConnectedNow;
         var choices = new[] { meshAvailable, false, false };
         for (var i = 0; i < choices.Length; i++)
             if (CastTechnologySelect.Items[i] is ComboBoxItem item)
@@ -1814,17 +1842,22 @@ public partial class MainWindow : Window, IPairingPrompt
             CastStateText.Text = "This device does not support " + name + ".";
             StartCastButton.Visibility = Visibility.Collapsed;
             CastControlsPanel.Visibility = Visibility.Collapsed;
+            OutboundCastControlsPanel.Visibility = Visibility.Collapsed;
             return;
         }
         var cast = _castSession;
         var running = cast != null && cast.PeerUuid == _openPeerUuid;
         CastControlsPanel.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        // Outbound settings stay visible for a connected phone even before the cast runs:
+        // the PC is the source, and the person should be able to set quality, the screen to
+        // share and sound before pressing "Cast this screen", not only while it is already on.
+        OutboundCastControlsPanel.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
         if (running)
         {
             CastStateText.Text = $"{DeviceNameText.Text}'s screen is showing on this PC.";
             CastControlsPanel.Render(cast!.Settings);
-            StartCastButton.Visibility = Visibility.Visible;
-            StartCastButton.Content = "Stop casting";
+            StartCastButton.Visibility = cast!.Window.IsViewing ? Visibility.Collapsed : Visibility.Visible;
+            StartCastButton.Content = DeviceRow.UseRussian ? "Продолжить просмотр" : "Continue watching";
             return;
         }
         CastStateText.Text = _outboundCastId == null
@@ -1832,6 +1865,91 @@ public partial class MainWindow : Window, IPairingPrompt
             : $"This PC's screen is being sent to {DeviceNameText.Text}.";
         StartCastButton.Visibility = Visibility.Visible;
         StartCastButton.Content = _outboundCastId == null ? "Cast this screen" : "Stop casting";
+        if (_outboundCastSettings is not { } outbound)
+        {
+            outbound = DefaultOutboundCastSettings();
+            _outboundCastSettings = outbound;
+        }
+        RenderOutboundCastSettings(outbound);
+    }
+
+    /// <summary>The settings an outbound cast starts from when nothing was chosen yet: quality
+    /// 50, no sound, the primary screen. Kept in <see cref="_outboundCastSettings"/> so a
+    /// control moved before the cast starts is not lost when StartOutboundCast runs.</summary>
+    private CastSettings DefaultOutboundCastSettings()
+    {
+        var monitors = OutboundMonitors();
+        var selected = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors.FirstOrDefault();
+        return new CastSettings(50, false,
+            new CastPlacement(CastPlacementMode.Fullscreen, selected?.Id ?? "", 0, 0, 0, 0), monitors);
+    }
+
+    /// <summary>The PC's screens as the sender advertises them to the phone: one entry per
+    /// monitor, plus an "all displays" entry when there is more than one.</summary>
+    private static IReadOnlyList<CastMonitor> OutboundMonitors()
+    {
+        var screens = Forms.Screen.AllScreens;
+        var monitors = screens.Select((s, index) => new CastMonitor(s.DeviceName,
+            $"Display {index + 1} ({s.Bounds.Width} × {s.Bounds.Height})" + (s.Primary ? " · Primary" : ""),
+            s.Bounds.Width, s.Bounds.Height, s.Primary)).ToList();
+        if (screens.Length > 1)
+        {
+            var virtualScreen = Forms.SystemInformation.VirtualScreen;
+            monitors.Add(new CastMonitor(DesktopCaster.AllDisplaysId,
+                DeviceRow.UseRussian ? "Все экраны на одном устройстве" : "All displays on one screen",
+                virtualScreen.Width, virtualScreen.Height, false));
+        }
+        return monitors;
+    }
+
+    private void RenderOutboundCastSettings(CastSettings settings)
+    {
+        _outboundRendering = true;
+        try
+        {
+            OutboundQualityLabel.Text = $"Quality {settings.Quality} — smooth to sharp";
+            OutboundQualitySlider.Value = settings.Quality;
+            var monitorIds = OutboundMonitorSelect.Items.OfType<ComboBoxItem>()
+                .Select(item => item.Tag as string).ToArray();
+            if (!monitorIds.SequenceEqual(settings.Monitors.Select(m => m.Id)))
+            {
+                OutboundMonitorSelect.Items.Clear();
+                foreach (var monitor in settings.Monitors)
+                    OutboundMonitorSelect.Items.Add(new ComboBoxItem { Content = monitor.Name, Tag = monitor.Id });
+            }
+            OutboundMonitorSelect.SelectedItem = OutboundMonitorSelect.Items.OfType<ComboBoxItem>()
+                .FirstOrDefault(item => (string?)item.Tag == settings.Placement.MonitorId);
+            OutboundAudioCheck.IsChecked = settings.Audio;
+        }
+        finally { _outboundRendering = false; }
+    }
+
+    private void UpdateOutboundCastSettings(Func<CastSettings, CastSettings> change)
+    {
+        var current = _outboundCastSettings ?? DefaultOutboundCastSettings();
+        var next = change(current);
+        Volatile.Write(ref _outboundCastSettings, next);
+        RenderOutboundCastSettings(next);
+        if (_outboundCastId is { } id && _meshSession?.State == MeshSessionState.Connected)
+            _ = _meshSession.SendAsync(new CastSettingsMessage(id, next));
+    }
+
+    private void OutboundQualityChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_outboundRendering && OutboundQualityLabel != null)
+            UpdateOutboundCastSettings(s => s with { Quality = (int)e.NewValue });
+    }
+
+    private void OutboundMonitorChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_outboundRendering && OutboundMonitorSelect?.SelectedItem is ComboBoxItem { Tag: string id })
+            UpdateOutboundCastSettings(s => s with { Placement = s.Placement with { MonitorId = id } });
+    }
+
+    private void OutboundAudioChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_outboundRendering && OutboundAudioCheck != null)
+            UpdateOutboundCastSettings(s => s with { Audio = OutboundAudioCheck.IsChecked == true });
     }
 
     private void CastTechnologySelect_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1841,21 +1959,11 @@ public partial class MainWindow : Window, IPairingPrompt
 
     private void StartCastButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_castSession != null) { StopCastFromPc(); return; }
+        if (_castSession != null) { _castSession.Window.ResumeViewing(_castSession.Settings); return; }
         if (_outboundCastId != null) { StopOutboundCast("Stopped on this PC."); return; }
         var row = _deviceRows.FirstOrDefault(r => r.Uuid == _openPeerUuid);
         if (row?.SupportsCast == true && row.SupportsJpeg && row.IsConnectedNow)
             StartOutboundCast(row);
-    }
-
-    private void StopCastFromPc()
-    {
-        var cast = _castSession;
-        if (cast == null) return;
-        var session = _meshSession;
-        if (session != null && _meshPeerUuid == cast.PeerUuid)
-            _ = session.SendAsync(new CastStopMessage(cast.CastId, "The PC stopped the cast."));
-        EndCast(cast.CastId, "The cast was stopped on this PC.");
     }
 
     /// <summary>A control on this PC moved: apply the whole record here — this device decides
@@ -1908,7 +2016,12 @@ public partial class MainWindow : Window, IPairingPrompt
         });
 
         cast.Window.SettingsChanged += SendCastSettings;
-        cast.Window.StopRequested += StopCastFromPc;
+        cast.Window.ViewingChanged += () => Dispatcher.InvokeAsync(() =>
+        {
+            if (_castSession != cast) return;
+            RebuildDeviceRows();
+            RefreshCastSection();
+        });
         cast.AudioFailed += reason => Dispatcher.InvokeAsync(() =>
         {
             if (_castSession?.CastId != message.CastId) return;
@@ -1926,6 +2039,18 @@ public partial class MainWindow : Window, IPairingPrompt
     private void OnCastSettingsReceived(CastSettingsMessage message, MeshSession session)
     {
         if (!ReferenceEquals(session, _meshSession)) return;
+        if (_outboundCastId == message.CastId && _outboundCastSettings is { } outbound)
+        {
+            // The receiver's initial placeholder has only its own "screen"; it is not the
+            // sender's monitor list. Subsequent records carry our source monitors.
+            if (message.Settings.Monitors.Select(m => m.Id)
+                .SequenceEqual(outbound.Monitors.Select(m => m.Id)))
+            {
+                Volatile.Write(ref _outboundCastSettings, message.Settings);
+                RefreshCastSection();
+            }
+            return;
+        }
         var cast = _castSession;
         if (cast == null || cast.CastId != message.CastId) return; // a cast that already ended
         cast.Apply(message.Settings);
@@ -2220,6 +2345,8 @@ public partial class MainWindow : Window, IPairingPrompt
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _castSession?.Dispose();
+        _castSession = null;
         NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
         _networkRefreshTimer.Stop();
         _clipboardStatusTimer.Stop();

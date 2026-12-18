@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 
 namespace Mesh.App;
 
@@ -94,7 +95,11 @@ public sealed class CastSession : IDisposable
         Window.Closed += (_, _) => End("The window was closed.");
         Window.DecodeFailed += reason => End(reason);
         Window.RenderSettings(Settings);
+        Window.WindowStyle = WindowStyle.None;
+        Window.WindowState = WindowState.Maximized;
+        Window.Topmost = true;
         Window.Show();
+        Window.Activate();
         _ = Task.Run(RunAsync);
         _ = Task.Run(DecodeAsync);
     }
@@ -249,7 +254,7 @@ public sealed class CastSession : IDisposable
         }
         Window.Dispatcher.Invoke(() =>
         {
-            if (Window.IsVisible) Window.Close();
+            if (Window.IsVisible) Window.CloseSession();
         });
     }
 }

@@ -22,11 +22,8 @@
         <Border Background="{DynamicResource BgPopup}" CornerRadius="8" Padding="4" Margin="12"
                 VerticalAlignment="Top" HorizontalAlignment="Right">
             <StackPanel Orientation="Horizontal">
-                <Button x:Name="RotateButton" Style="{StaticResource TextButton}" Content="Rotate 90°" Click="RotateClicked"
-                        ToolTip="Rotate the picture clockwise (R)" AutomationProperties.Name="Rotate picture 90 degrees"/>
-                <Button x:Name="FitButton" Style="{StaticResource TextButton}" Content="Fill screen" Click="FitClicked"
-                        ToolTip="Fill the screen by cropping the edges, or fit the complete picture"/>
-                <Button x:Name="SettingsButton" Style="{StaticResource TextButton}" Content="Settings"
+                <Button x:Name="SettingsButton" Style="{StaticResource TextButton}" Content="&#xE713;"
+                        FontFamily="Segoe MDL2 Assets" AutomationProperties.Name="Cast settings"
                         Click="SettingsClicked" ToolTip="Quality, sound and display"/>
             </StackPanel>
         </Border>
@@ -34,7 +31,15 @@
                StaysOpen="False" AllowsTransparency="True">
             <Border Background="{DynamicResource BgPopup}" CornerRadius="8" Padding="18" Width="320" Margin="0,6,0,0">
                 <ScrollViewer MaxHeight="500" VerticalScrollBarVisibility="Auto">
-                    <local:CastControls x:Name="SettingsPanel"/>
+                    <StackPanel>
+                        <local:CastControls x:Name="SettingsPanel"/>
+                        <Button x:Name="RotateButton" Style="{StaticResource TextButton}" Content="Rotate 90°"
+                                HorizontalAlignment="Left" Margin="0,12,0,0" Click="RotateClicked"/>
+                        <Button x:Name="FitButton" Style="{StaticResource TextButton}" Content="Fill screen"
+                                HorizontalAlignment="Left" Click="FitClicked"/>
+                        <Button Content="Minimize viewing" Style="{StaticResource TextButton}"
+                                HorizontalAlignment="Left" Click="MinimizeClicked"/>
+                    </StackPanel>
                 </ScrollViewer>
             </Border>
         </Popup>

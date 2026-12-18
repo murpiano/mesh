@@ -1,28 +1,68 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:background="@color/bg_screen" android:padding="20dp">
-    <TextView android:id="@+id/receiverTitle" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:textSize="15sp" android:textColor="@color/text_primary"/>
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:gravity="center_vertical">
-        <Switch android:id="@+id/receiverSound" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content" android:minHeight="48dp" android:text="Sound"
-            android:textSize="14sp" android:textColor="@color/text_primary"/>
-        <Button android:id="@+id/receiverStop" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:text="Stop casting"/>
-    </LinearLayout>
-    <TextView android:id="@+id/receiverState" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:minHeight="48dp" android:textSize="14sp"
-        android:textColor="@color/text_secondary" android:accessibilityLiveRegion="polite"
-        android:text="Waiting for the sender..."/>
-    <FrameLayout android:id="@+id/receiverViewport" android:layout_width="match_parent"
-        android:layout_height="0dp" android:layout_weight="1">
-        <SurfaceView android:id="@+id/receiverVideo" android:layout_width="match_parent"
-            android:layout_height="match_parent" android:layout_gravity="center"
+    android:background="#000000">
+    <FrameLayout android:id="@+id/receiverViewport"
+        android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="true">
+        <SurfaceView android:id="@+id/receiverVideo"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:layout_gravity="center" android:contentDescription="Shared device screen"
+            android:focusable="false"/>
+        <ImageView android:id="@+id/receiverJpeg"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:layout_gravity="center" android:visibility="gone" android:scaleType="fitCenter"
             android:contentDescription="Shared device screen" android:focusable="false"/>
-        <ImageView android:id="@+id/receiverJpeg" android:layout_width="match_parent"
-            android:layout_height="match_parent" android:layout_gravity="center"
-            android:visibility="gone" android:scaleType="fitCenter"
-            android:contentDescription="Shared device screen" android:focusable="false"/>
+        <TextView android:id="@+id/receiverZoom" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_gravity="top|start"
+            android:layout_margin="16dp" android:background="@drawable/popup_background"
+            android:padding="8dp" android:visibility="gone" android:textColor="@color/text_primary"
+            android:textSize="14sp" android:contentDescription="Tap to fit screen"/>
     </FrameLayout>
-</LinearLayout>
+    <TextView android:id="@+id/receiverState" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:layout_gravity="center"
+        android:layout_margin="24dp" android:padding="12dp"
+        android:background="@drawable/popup_background" android:textSize="14sp"
+        android:textColor="@color/text_primary" android:accessibilityLiveRegion="polite"
+        android:text="Waiting for the sender..."/>
+    <ImageButton android:id="@+id/receiverSettingsButton"
+        android:layout_width="48dp" android:layout_height="48dp"
+        android:layout_gravity="top|end" android:layout_margin="12dp"
+        android:visibility="gone"
+        android:background="@drawable/popup_background" android:foreground="?attr/selectableItemBackground"
+        android:src="@drawable/ic_settings" android:padding="10dp"
+        android:contentDescription="@string/cast_settings"/>
+    <ScrollView android:id="@+id/receiverSettingsPanel"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="top|end" android:layout_margin="16dp"
+        android:layout_marginTop="76dp" android:fillViewport="false"
+        android:visibility="gone" android:background="@drawable/popup_background"
+        android:elevation="16dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:padding="16dp">
+            <TextView android:id="@+id/receiverTitle" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:textSize="17sp"
+                android:textColor="@color/text_primary"/>
+            <TextView android:id="@+id/receiverQualityLabel" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="16dp"
+                android:textSize="15sp" android:textColor="@color/text_primary"/>
+            <SeekBar android:id="@+id/receiverQuality" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:max="100"
+                android:contentDescription="Cast quality"/>
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:text="@string/screen_to_share" android:textSize="15sp"
+                android:textColor="@color/text_primary"/>
+            <Spinner android:id="@+id/receiverSourceSelect" android:layout_width="match_parent"
+                android:layout_height="48dp" android:background="@drawable/cast_selector_background"
+                android:contentDescription="@string/screen_to_share"/>
+            <Switch android:id="@+id/receiverSound" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:minHeight="48dp"
+                android:text="@string/cast_sound" android:textSize="15sp"
+                android:textColor="@color/text_primary"/>
+            <Button android:id="@+id/receiverOverlayPermission" style="@style/CastReceiverAction"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/allow_opening_over_apps" android:visibility="gone"/>
+            <Button android:id="@+id/receiverMinimize" style="@style/CastReceiverAction"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/minimize_viewing"/>
+        </LinearLayout>
+    </ScrollView>
+</FrameLayout>
