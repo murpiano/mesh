@@ -9,10 +9,10 @@
 Mesh connects Windows PCs and Android phones on the same local network. Pair them to chat, share each device's local folder, and cast a screen between supported devices.
 
 [![CI](https://github.com/murpiano/mesh/actions/workflows/ci.yml/badge.svg)](https://github.com/murpiano/mesh/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/murpiano/mesh?color=informational)](https://github.com/murpiano/mesh/releases/tag/v1.6.0)
+[![Release](https://img.shields.io/github/v/release/murpiano/mesh?color=informational)](https://github.com/murpiano/mesh/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-informational)](LICENSE)
 
-[Download](https://github.com/murpiano/mesh/releases/tag/v1.6.0)&emsp;[Demo](https://murpiano.github.io/mesh/)
+[Download](https://github.com/murpiano/mesh/releases/latest)&emsp;[Demo](https://murpiano.github.io/mesh/)
 
 [What you can do](#what-you-can-do)&emsp;[Install](#install)&emsp;[Rough edges](#rough-edges)
 
@@ -44,7 +44,7 @@ The apps can cast a screen between paired devices after the required system conf
 
 ## Install
 
-[Download](https://github.com/murpiano/mesh/releases/tag/v1.6.0)
+[Download](https://github.com/murpiano/mesh/releases/latest)
 
 ### For users
 
