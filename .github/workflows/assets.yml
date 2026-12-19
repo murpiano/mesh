@@ -36,7 +36,7 @@ jobs:
             --self-contained true -p:PublishSingleFile=true \
             -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true \
             -p:Version="$version" -o publish
-          cp publish/Mesh.App.exe "Mesh-$version-windows-x64.exe"
+          cp publish/Mesh.App.exe "Mesh-windows-x64.exe"
       - name: Build Windows installer
         shell: pwsh
         run: |
@@ -45,18 +45,18 @@ jobs:
           if (-not (Test-Path $iscc)) { throw 'Inno Setup compiler is unavailable on the runner.' }
           & $iscc "/DAppVersion=$version" 'installer\Mesh.iss'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Move-Item "dist\Mesh-$version-windows-x64-setup.exe" .
+          Move-Item "dist\Mesh-windows-x64-setup.exe" .
       - name: Checksums
         shell: bash
         run: |
-          for file in Mesh-*-windows-x64*.exe; do
+          for file in Mesh-windows-x64*.exe; do
             sha256sum "$file" > "$file.sha256"
           done
       - name: Upload
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" Mesh-*-windows-x64*.exe Mesh-*-windows-x64*.exe.sha256 --clobber
+        run: gh release upload "$TAG" Mesh-windows-x64*.exe Mesh-windows-x64*.exe.sha256 --clobber
 
   android:
     runs-on: ubuntu-latest
@@ -79,9 +79,9 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$MESH_KEYSTORE"
           ./gradlew assembleRelease -PmeshVersion="${TAG#v}" --console=plain
           rm "$MESH_KEYSTORE"
-          mv app/build/outputs/apk/release/app-release.apk "../Mesh-${TAG#v}-android.apk"
-          (cd .. && sha256sum "Mesh-${TAG#v}-android.apk" > "Mesh-${TAG#v}-android.apk.sha256")
+          mv app/build/outputs/apk/release/app-release.apk "../Mesh-android.apk"
+          (cd .. && sha256sum "Mesh-android.apk" > "Mesh-android.apk.sha256")
       - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" Mesh-*-android.apk Mesh-*-android.apk.sha256 --clobber
+        run: gh release upload "$TAG" Mesh-android.apk Mesh-android.apk.sha256 --clobber
