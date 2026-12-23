@@ -9,6 +9,9 @@
     <string name="cast_tech_google_media">Фото/видео (Google Cast)</string>
     <string name="cast_tech_wireless">Экран (Miracast)</string>
     <string name="cast_screen_available">Выберите %1$s в настройках трансляции Android, затем «Весь экран».</string>
+    <string name="cast_screen_direct_available">Можно транслировать экран на %1$s.</string>
+    <string name="cast_connecting_google_screen">Подключение к приёмнику экрана ТВ…</string>
+    <string name="cast_audio_unavailable">Передача звука для этого типа устройства недоступна.</string>
     <string name="cast_media_available">Отправьте фото или видео на %1$s.</string>
     <string name="cast_choose_media">Выбрать фото или видео</string>
     <string name="cast_route_not_detected">Маршрут %1$s для %2$s не обнаружен.</string>

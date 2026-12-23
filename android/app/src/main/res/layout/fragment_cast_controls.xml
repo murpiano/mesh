@@ -53,6 +53,13 @@
 
         <LinearLayout android:id="@+id/castQualityRow" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"
             android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:id="@+id/castGoogleRotate"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:gravity="center" android:text="90°" android:textSize="13sp"
+            android:textColor="@color/text_primary" android:includeFontPadding="false"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true" android:focusable="true" android:visibility="gone"
+            android:contentDescription="Rotate cast 90 degrees"/>
         <TextView
             android:id="@+id/castQualityLabel"
             android:layout_width="wrap_content"
@@ -68,13 +75,19 @@
             android:popupBackground="@drawable/cast_selector_background"
             android:contentDescription="Cast quality"/>
         <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
-        <Switch android:id="@+id/castAudioSwitch" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:minHeight="48dp"
-            android:text="Sound" android:textSize="15sp"
-            android:textColor="@color/text_primary"/>
+        <FrameLayout android:layout_width="wrap_content" android:layout_height="wrap_content">
+            <Switch android:id="@+id/castAudioSwitch" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:minHeight="48dp"
+                android:text="Sound" android:textSize="15sp"
+                android:textColor="@color/text_primary"/>
+            <View android:id="@+id/castAudioUnavailableTap"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:clickable="true" android:focusable="true"
+                android:visibility="gone"/>
+        </FrameLayout>
         </LinearLayout>
 
-        <HorizontalScrollView android:layout_width="match_parent"
+        <HorizontalScrollView android:id="@+id/castPlacementScroll" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:layout_marginTop="12dp"
             android:fillViewport="true" android:scrollbars="none">
             <LinearLayout android:id="@+id/castPlacementGroup"

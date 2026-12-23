@@ -35,6 +35,8 @@ import com.mesh.BuildConfig
 import com.mesh.R
 import com.mesh.core.*
 import com.mesh.cast.GoogleCastUi
+import com.mesh.cast.CastStreamingSender
+import com.mesh.cast.GoogleCastProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -413,6 +415,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         networkRefreshJob?.cancel()
         stopFolderMirror()
         if (activeInstance?.get() === this) activeInstance = null
+        stopGoogleScreenCast()
         googleCast?.close(); googleCast = null
         stopReceiving("Mesh was closed.")
         clipboardPeer?.close()
@@ -1333,6 +1336,34 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         override fun close() { closed = true }
     }
     private var waitingCastWriter: WaitingCastWriter? = null
+    private var googleStreamTarget: String? = null
+    private var googleStreamHost: String? = null
+    private var googleStreamSender: CastStreamingSender? = null
+    private var googleStreamCaster: ScreenCaster? = null
+    private var googleStreamProjection: MediaProjection? = null
+    internal val googleScreenQuality: Int get() = getSharedPreferences("mesh_settings", MODE_PRIVATE)
+        .getInt("google_screen_quality", 50)
+    internal val googleScreenTurns: Int get() = getSharedPreferences("mesh_settings", MODE_PRIVATE)
+        .getInt("google_screen_turns", 0) and 3
+    internal var googleScreenAudioError = ""
+        private set
+    internal val googleScreenAudioAvailable: Boolean get() =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && googleStreamSender?.supportsAudio == true
+    internal val googleScreenStreamReady: Boolean get() = googleStreamSender != null
+    internal val googleScreenAudioEnabled: Boolean get() = googleStreamSender?.audioEnabled == true
+    private val googleScreenConsentLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val consent = result.data
+            if (result.resultCode != RESULT_OK || consent == null) {
+                stopGoogleScreenCast("Screen sharing permission was not granted.")
+                return@registerForActivityResult
+            }
+            val target = googleStreamTarget ?: return@registerForActivityResult
+            CastService.start(this, displayDeviceRows.firstOrNull { it.uuid == target }?.name ?: "TV") { failure ->
+                if (failure != null) stopGoogleScreenCast(failure)
+                else if (googleStreamTarget == target) beginGoogleScreenCapture(target, consent)
+            }
+        }
 
     /** The settings both devices last agreed on, or null while no cast runs. The controls on the
      * device page render from this. */
@@ -1356,11 +1387,17 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     // costs the audio: the picture keeps going.
     private val castAudioPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) caster?.setAudioEnabled(true)
+            if (granted) {
+                if (googleStreamTarget != null) enableGoogleScreenAudio()
+                else caster?.setAudioEnabled(true)
+            }
             else {
-                castAudioError = "Permission to capture sound was denied."
+                if (googleStreamTarget != null) googleScreenAudioError = "Permission to capture sound was denied."
+                else castAudioError = "Permission to capture sound was denied."
                 Toast.makeText(this, "Mesh may not capture this phone's sound", Toast.LENGTH_LONG).show()
-                castSettings?.let { applyCastSettings(it.copy(audio = false), fromPeer = false) }
+                if (googleStreamTarget == null)
+                    castSettings?.let { applyCastSettings(it.copy(audio = false), fromPeer = false) }
+                refreshCastControls()
             }
         }
 
@@ -1399,6 +1436,9 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     internal fun outgoingCast(): OutgoingCast? {
         if (castId != null && castPeerUuid != null)
             return OutgoingCast(castPeerUuid!!, getString(R.string.cast_tech_mesh), "mesh")
+        googleStreamTarget?.let {
+            return OutgoingCast(it, getString(R.string.cast_tech_google_screen), "google_stream")
+        }
         if (!isTelevision) {
             if (SystemVideoRoutes(this) {}.hasActiveDisplay()) systemCastTarget?.let { target ->
                 val route = displayDeviceRows.firstOrNull { it.uuid == target }
@@ -1491,10 +1531,153 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
     internal fun stopOutgoingCast() {
         when (outgoingCast()?.kind) {
             "mesh" -> stopCast()
-            "system" -> startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
+            "google_stream" -> stopGoogleScreenCast()
+            "system" -> try {
+                val routes = SystemVideoRoutes(this) {}
+                if (routes.hasActiveDisplay()) {
+                    routes.stopCasting()
+                    cancelSystemCastLaunch()
+                } else startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
+            } catch (_: IllegalStateException) {
+                statusMessage = getString(R.string.system_cast_unavailable)
+            } catch (_: SecurityException) {
+                statusMessage = getString(R.string.system_cast_unavailable)
+            }
             "media" -> googleCast?.controller?.stopPlayback()
         }
         devicesFragment()?.renderDeviceList()
+        refreshCastControls()
+    }
+
+    internal fun startGoogleScreenCast(target: String, routeId: String) {
+        if (outgoingCast() != null || isTelevision) return
+        val route = googleCast?.controller?.routes?.firstOrNull { it.id == routeId }
+        val host = route?.ipAddress?.ifBlank {
+            displayDeviceRows.firstOrNull { it.uuid == target }?.ipAddress.orEmpty()
+        }.orEmpty()
+        if (host.isBlank()) {
+            Toast.makeText(this, R.string.system_cast_unavailable, Toast.LENGTH_LONG).show()
+            return
+        }
+        googleStreamTarget = target
+        googleStreamHost = host
+        googleScreenAudioError = ""
+        refreshCastControls()
+        googleScreenConsentLauncher.launch(
+            getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+    }
+
+    private fun beginGoogleScreenCapture(target: String, consent: Intent) {
+        lifecycleScope.launch {
+            val projection = try {
+                getSystemService(MediaProjectionManager::class.java)
+                    .getMediaProjection(RESULT_OK, consent)
+            } catch (failure: Exception) {
+                stopGoogleScreenCast("Screen capture failed: ${failure.message}")
+                return@launch
+            } ?: run {
+                stopGoogleScreenCast("Screen capture could not start.")
+                return@launch
+            }
+            googleStreamProjection = projection
+            val metrics = screenMetrics()
+            val quality = googleScreenQuality
+            val profile = GoogleCastProfile.forQuality(quality)
+            val host = googleStreamHost ?: return@launch
+            val sender = try {
+                CastStreamingSender.connect(host, profile.width, profile.height, profile.frameRate) { reason ->
+                    runOnUiThread { if (googleStreamTarget == target) stopGoogleScreenCast(reason) }
+                }
+            } catch (failure: Exception) {
+                projection.stop()
+                stopGoogleScreenCast("TV screen receiver failed: ${failure.message}")
+                return@launch
+            }
+            if (googleStreamTarget != target) {
+                sender.close(); projection.stop(); return@launch
+            }
+            googleStreamSender = sender
+            val screenCaster = ScreenCaster(projection, sender, lifecycleScope, metrics.densityDpi,
+                googleCastCanvas = true)
+            screenCaster.onEnded = { reason ->
+                runOnUiThread { if (googleStreamTarget == target) stopGoogleScreenCast(reason) }
+            }
+            screenCaster.onAudioFailed = { reason -> runOnUiThread {
+                if (googleStreamTarget == target) {
+                    googleScreenAudioError = reason
+                    sender.audioEnabled = false
+                    refreshCastControls()
+                }
+            } }
+            sender.onPictureLoss = { screenCaster.requestKeyframe() }
+            googleStreamCaster = screenCaster
+            screenCaster.rotateGoogleCast(googleScreenTurns)
+            screenCaster.start(quality, metrics.widthPixels, metrics.heightPixels)
+            if (getSharedPreferences("mesh_settings", MODE_PRIVATE)
+                    .getBoolean("google_screen_audio", true)) setGoogleScreenAudio(true)
+            refreshCastControls()
+        }
+    }
+
+    internal fun setGoogleScreenAudio(enabled: Boolean) {
+        val sender = googleStreamSender ?: return
+        if (!googleScreenAudioAvailable) {
+            googleScreenAudioError = getString(R.string.cast_audio_unavailable)
+            refreshCastControls()
+            return
+        }
+        getSharedPreferences("mesh_settings", MODE_PRIVATE).edit()
+            .putBoolean("google_screen_audio", enabled).apply()
+        if (!enabled) {
+            sender.audioEnabled = false
+            googleStreamCaster?.setAudioEnabled(false)
+        } else if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED) enableGoogleScreenAudio()
+        else castAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        refreshCastControls()
+    }
+
+    internal fun setGoogleScreenQuality(quality: Int) {
+        if (quality !in CastQualityTier.values) return
+        if (quality == googleScreenQuality) return
+        getSharedPreferences("mesh_settings", MODE_PRIVATE).edit()
+            .putInt("google_screen_quality", quality).apply()
+        googleStreamCaster?.applyQuality(quality)
+        refreshCastControls()
+    }
+
+    internal fun rotateGoogleScreen() {
+        val turns = (googleScreenTurns + 1) and 3
+        getSharedPreferences("mesh_settings", MODE_PRIVATE).edit()
+            .putInt("google_screen_turns", turns).apply()
+        googleStreamCaster?.rotateGoogleCast(turns)
+        refreshCastControls()
+    }
+
+    private fun enableGoogleScreenAudio() {
+        val sender = googleStreamSender ?: return
+        if (!googleScreenAudioAvailable) return
+        googleScreenAudioError = ""
+        sender.audioEnabled = true
+        googleStreamCaster?.setAudioEnabled(true)
+        refreshCastControls()
+    }
+
+    internal fun stopGoogleScreenCast(reason: String = "") {
+        if (googleStreamTarget == null) return
+        googleStreamTarget = null
+        googleStreamHost = null
+        googleStreamCaster?.stop()
+        googleStreamCaster = null
+        googleStreamProjection?.let { runCatching { it.stop() } }
+        googleStreamProjection = null
+        googleStreamSender?.close()
+        googleStreamSender = null
+        CastService.stop(this)
+        if (reason.isNotBlank()) {
+            statusMessage = reason
+            Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+        }
         refreshCastControls()
     }
 

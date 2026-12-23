@@ -40,7 +40,7 @@ The Android folder is in shared storage; the Windows folder is in Documents. Whi
 
 ### Screen casting
 
-The apps can cast a screen between paired devices after the required system confirmation. TV options use the routes available on the sender and TV; availability depends on the devices and network. Casting the Windows screen to a Google Cast TV also requires FFmpeg installed on the PC or `ffmpeg.exe` beside Mesh; it is not included in the download.
+The apps can cast a screen between paired devices after the required system confirmation. TV options use the routes available on the sender and TV; availability depends on the devices and network. On Android, Screen (Google Cast) sends the screen from Mesh and offers picture quality, rotation, and sound controls. Capturing sound depends on the Android version, the source app, and the receiver. Casting the Windows screen to a Google Cast TV also requires FFmpeg installed on the PC or `ffmpeg.exe` beside Mesh; it is not included in the download.
 
 ## Install
 
@@ -125,7 +125,7 @@ The protocol has matching Android and Windows implementations.
 
 - One paired device can be connected at a time.
 - The network drive is usable while the phone and PC are connected; outside the reachable network, File Explorer reports a connection error.
-- TV casting depends on routes supported by the sender, TV, and current network. Windows-to-TV Google Cast support is experimental and needs external FFmpeg; other TV routes may not support screen mirroring.
+- TV casting depends on routes supported by the sender, TV, and current network. Android and Windows Google Cast screen streaming is experimental; picture smoothness and sound support vary by receiver. Windows-to-TV casting needs external FFmpeg; other TV routes may not support screen mirroring.
 - No iOS or macOS app.
 
 ---
