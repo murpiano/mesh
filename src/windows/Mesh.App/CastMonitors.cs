@@ -38,9 +38,16 @@ public static class CastMonitors
         return monitors.OrderByDescending(m => m.IsPrimary).ToList();
     }
 
-    /// <summary>The working rectangle of one monitor in physical pixels, or the primary one's
+    /// <summary>The full rectangle of one monitor in physical pixels, or the primary one's
     /// when that monitor is gone.</summary>
-    public static (int X, int Y, int Width, int Height) BoundsOf(string monitorId)
+    public static (int X, int Y, int Width, int Height) BoundsOf(string monitorId) =>
+        RectangleOf(monitorId, useWorkArea: false);
+
+    /// <summary>The usable rectangle excluding the taskbar, for framed windows and controls.</summary>
+    public static (int X, int Y, int Width, int Height) WorkingBoundsOf(string monitorId) =>
+        RectangleOf(monitorId, useWorkArea: true);
+
+    private static (int X, int Y, int Width, int Height) RectangleOf(string monitorId, bool useWorkArea)
     {
         var bounds = default((int X, int Y, int Width, int Height));
         var primary = bounds;
@@ -50,8 +57,9 @@ public static class CastMonitors
         {
             var info = new MonitorInfoEx { Size = Marshal.SizeOf<MonitorInfoEx>() };
             if (!GetMonitorInfo(handle, ref info)) return true;
-            var rect = (info.Monitor.Left, info.Monitor.Top,
-                info.Monitor.Right - info.Monitor.Left, info.Monitor.Bottom - info.Monitor.Top);
+            var area = useWorkArea ? info.Work : info.Monitor;
+            var rect = (area.Left, area.Top,
+                area.Right - area.Left, area.Bottom - area.Top);
             if ((info.Flags & MonitorinfoPrimary) != 0) primary = rect;
             if (info.DeviceName == monitorId)
             {

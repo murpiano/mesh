@@ -22,22 +22,29 @@ public sealed record DeviceRow(
     bool IsHighlighted,
     bool SupportsCast,
     bool SupportsJpeg = false,
-    bool IsReceivingMinimized = false)
+    bool IsReceivingMinimized = false,
+    string? GoogleCastRouteId = null,
+    string? OutgoingCastLabel = null,
+    bool IsPhone = false,
+    bool IsTelevision = false)
 {
     public static bool UseRussian { get; set; }
     public bool IsLanOnly => Uuid.StartsWith("lan:", StringComparison.Ordinal);
-    public bool IsMesh => !IsLanOnly;
+    public bool IsGoogleCastOnly => Uuid.StartsWith("google-cast:", StringComparison.Ordinal);
+    public bool IsMesh => !IsLanOnly && !IsGoogleCastOnly;
+    public bool HasCastOption => SupportsCast || GoogleCastRouteId != null;
+    public bool IsOutgoingCasting => OutgoingCastLabel != null;
     /// <summary>The State column: empty when never paired, otherwise whichever of
     /// Connecting/Connected/Trusted currently applies.</summary>
     public string StateLabel => UseRussian
-        ? (IsLanOnly || !IsPaired ? "Доступно" : IsConnecting ? "Подключение" : IsConnectedNow ? "Подключено" : "Сопряжено")
-        : (IsLanOnly || !IsPaired ? "Available" : IsConnecting ? "Connecting" : IsConnectedNow ? "Connected" : "Trusted");
+        ? (!IsMesh || !IsPaired ? "Доступно" : IsConnecting ? "Подключение" : IsConnectedNow ? "Подключено" : "Сопряжено")
+        : (!IsMesh || !IsPaired ? "Available" : IsConnecting ? "Connecting" : IsConnectedNow ? "Connected" : "Trusted");
 
     public string InactiveStateLabel => UseRussian
         ? (IsPaired ? "Сопряжено" : "Доступно")
         : (IsPaired ? "Trusted" : "Available");
     public string ConnectedStateLabel => UseRussian ? "Подключено" : "Connected";
-    public string[] StateOptions => IsLanOnly
+    public string[] StateOptions => !IsMesh
         ? new[] { StateLabel }
         : IsConnecting || IsConnectedNow
             ? new[] { StateLabel, InactiveStateLabel }

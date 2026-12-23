@@ -5,7 +5,8 @@
         Title="Mesh" Width="960" Height="540" MinWidth="360" MinHeight="240"
         Background="{DynamicResource BgScreen}"
         WindowStartupLocation="CenterScreen">
-    <Grid x:Name="VideoViewport" ClipToBounds="True">
+    <Grid x:Name="VideoViewport" Background="{DynamicResource BgScreen}" ClipToBounds="True" PreviewMouseWheel="VideoMouseWheel"
+          MouseMove="VideoMouseMove" MouseLeftButtonDown="VideoMouseDown" MouseLeftButtonUp="VideoClicked">
         <!-- The picture, letterboxed: the phone's aspect ratio is kept whatever shape the
              window is. -->
         <Canvas x:Name="VideoCanvas">
@@ -19,30 +20,11 @@
                    Background="{DynamicResource BgPopup}" Padding="12,8"
                    HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
                    TextAlignment="Center" Margin="40"/>
-        <Border Background="{DynamicResource BgPopup}" CornerRadius="8" Padding="4" Margin="12"
-                VerticalAlignment="Top" HorizontalAlignment="Right">
-            <StackPanel Orientation="Horizontal">
-                <Button x:Name="SettingsButton" Style="{StaticResource TextButton}" Content="&#xE713;"
-                        FontFamily="Segoe MDL2 Assets" AutomationProperties.Name="Cast settings"
-                        Click="SettingsClicked" ToolTip="Quality, sound and display"/>
-            </StackPanel>
+        <Border x:Name="PlaybackOverlay" Background="#55000000"
+                Visibility="Collapsed" MouseLeftButtonUp="PlaybackOverlayClicked">
+            <local:CastPlaybackControls x:Name="PlaybackControls"
+                                        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8"/>
         </Border>
-        <Popup x:Name="SettingsPopup" PlacementTarget="{Binding ElementName=SettingsButton}" Placement="Bottom"
-               StaysOpen="False" AllowsTransparency="True">
-            <Border Background="{DynamicResource BgPopup}" CornerRadius="8" Padding="18" Width="320" Margin="0,6,0,0">
-                <ScrollViewer MaxHeight="500" VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <local:CastControls x:Name="SettingsPanel"/>
-                        <Button x:Name="RotateButton" Style="{StaticResource TextButton}" Content="Rotate 90°"
-                                HorizontalAlignment="Left" Margin="0,12,0,0" Click="RotateClicked"/>
-                        <Button x:Name="FitButton" Style="{StaticResource TextButton}" Content="Fill screen"
-                                HorizontalAlignment="Left" Click="FitClicked"/>
-                        <Button Content="Minimize viewing" Style="{StaticResource TextButton}"
-                                HorizontalAlignment="Left" Click="MinimizeClicked"/>
-                    </StackPanel>
-                </ScrollViewer>
-            </Border>
-        </Popup>
         <TextBlock x:Name="AudioErrorText" Foreground="{DynamicResource TextPrimary}"
                    Background="{DynamicResource BgPopup}" Padding="10" Margin="12" Visibility="Collapsed"
                    VerticalAlignment="Bottom" HorizontalAlignment="Left" TextWrapping="Wrap" MaxWidth="500"/>

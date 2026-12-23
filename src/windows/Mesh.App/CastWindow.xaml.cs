@@ -9,13 +9,14 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace Mesh.App;
 
 /// <summary>
 /// The window one cast is shown in — its own window, not a page of the main one, so it can be
 /// thrown onto another monitor, made full screen or stretched across everything while Mesh
-/// itself stays where it is. Closing the viewing window minimizes it.
+/// itself stays where it is. Closing the viewing window hides it without ending the cast.
 /// </summary>
 public partial class CastWindow : Window
 {
@@ -27,35 +28,55 @@ public partial class CastWindow : Window
     private long _decodeTicks;
     private int _displayedFrames;
     private readonly Stopwatch _statistics = Stopwatch.StartNew();
-    private CastPlacementMode _mode = CastPlacementMode.Window;
     private bool _capturePaused;
+    private bool _started;
     public bool IsViewing => IsVisible && WindowState != WindowState.Minimized;
     public event Action? ViewingChanged;
+    public event Action<ImageSource>? PictureChanged;
 
     /// <summary>Raised when the decoder gives up; the session turns this into a stop.</summary>
     public event Action<string>? DecodeFailed;
     public event Action<Func<CastSettings, CastSettings>>? SettingsChanged;
     private bool _allowClose;
+    private readonly DispatcherTimer _overlayTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly ScaleTransform _pictureScale = new(1, 1);
+    private readonly TranslateTransform _picturePan = new();
+    private Point? _panStart;
+    private Point? _lastOverlayPointer;
+    private bool _didPan;
+    private (int X, int Y, int Width, int Height)? _controlsMonitor;
 
     public CastWindow(string peerName)
     {
         InitializeComponent();
-        SettingsPanel.SetLanguage(DeviceRow.UseRussian);
-        SettingsPanel.SettingsChanged += change => SettingsChanged?.Invoke(change);
+        var transform = new TransformGroup();
+        transform.Children.Add(_pictureScale);
+        transform.Children.Add(_picturePan);
+        VideoFit.RenderTransform = transform;
+        _overlayTimer.Tick += (_, _) =>
+        {
+            _overlayTimer.Stop();
+            if (PlaybackControls.IsMenuOpen) _overlayTimer.Start();
+            else PlaybackOverlay.Visibility = Visibility.Collapsed;
+        };
+        PlaybackControls.MenuClosed += RestartOverlayTimer;
+        PlaybackControls.SettingsChanged += change => SettingsChanged?.Invoke(change);
+        PlaybackControls.RotateRequested += RotatePicture;
         Closing += (_, e) =>
         {
             if (_allowClose) return;
             e.Cancel = true;
-            MinimizeViewing();
+            HideViewing();
         };
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.R) { RotatePicture(); e.Handled = true; }
             else if (e.Key == Key.Escape)
             {
-                if (SettingsPopup.IsOpen) SettingsPopup.IsOpen = false;
-                else if (_mode != CastPlacementMode.Window)
-                    SettingsChanged?.Invoke(s => s with { Placement = s.Placement with { Mode = CastPlacementMode.Window } });
+                SettingsChanged?.Invoke(s => s with
+                {
+                    Placement = CastWindowSize.Window(s.Placement, CastWindowSize.InApp)
+                });
                 e.Handled = true;
             }
         };
@@ -69,11 +90,11 @@ public partial class CastWindow : Window
         });
         CompositionTarget.Rendering += RenderLatest;
         StateChanged += (_, _) => ViewingChanged?.Invoke();
-        VideoViewport.SizeChanged += (_, _) => UpdateOutputBounds();
+        VideoViewport.SizeChanged += (_, _) => { UpdateOutputBounds(); PositionPlaybackControls(); };
         DpiChanged += (_, _) => UpdateOutputBounds();
         Closed += (_, _) =>
         {
-            SettingsPopup.IsOpen = false;
+            _overlayTimer.Stop();
             CompositionTarget.Rendering -= RenderLatest;
             lock (_decoder)
             {
@@ -99,6 +120,7 @@ public partial class CastWindow : Window
                 source.EndInit();
                 _bitmap = new WriteableBitmap(source);
                 Picture.Source = _bitmap;
+                PictureChanged?.Invoke(_bitmap);
                 CenterPicture();
                 ShowState("");
             });
@@ -176,7 +198,7 @@ public partial class CastWindow : Window
 
     public void RenderSettings(CastSettings settings)
     {
-        SettingsPanel.Render(settings);
+        PlaybackControls.Render(settings);
         if (settings.Audio) AudioErrorText.Visibility = Visibility.Collapsed;
     }
 
@@ -192,21 +214,84 @@ public partial class CastWindow : Window
         VideoRotation.Angle = (VideoRotation.Angle + 90) % 360;
         UpdateOutputBounds();
     }
-    private void RotateClicked(object sender, RoutedEventArgs e) => RotatePicture();
-    private void FitClicked(object sender, RoutedEventArgs e)
+    private void VideoMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        VideoFit.Stretch = VideoFit.Stretch == Stretch.Uniform ? Stretch.UniformToFill : Stretch.Uniform;
-        FitButton.Content = VideoFit.Stretch == Stretch.Uniform ? "Fill screen" : "Fit whole picture";
-        UpdateOutputBounds();
+        if (VideoFit.ActualWidth <= 0 || VideoFit.ActualHeight <= 0) return;
+        var next = Math.Clamp(_pictureScale.ScaleX * (e.Delta > 0 ? 1.15 : 1 / 1.15), 1, 5);
+        var point = e.GetPosition(VideoFit);
+        VideoFit.RenderTransformOrigin = new Point(
+            Math.Clamp(point.X / VideoFit.ActualWidth, 0, 1),
+            Math.Clamp(point.Y / VideoFit.ActualHeight, 0, 1));
+        _pictureScale.ScaleX = _pictureScale.ScaleY = next;
+        if (next == 1) _picturePan.X = _picturePan.Y = 0;
+        VideoViewport.Cursor = next > 1 ? Cursors.Hand : Cursors.Arrow;
+        e.Handled = true;
     }
-    private void SettingsClicked(object sender, RoutedEventArgs e) => SettingsPopup.IsOpen = !SettingsPopup.IsOpen;
-    private void MinimizeViewing()
+    private void VideoMouseDown(object sender, MouseButtonEventArgs e)
     {
-        SettingsPopup.IsOpen = false;
-        Topmost = false;
-        WindowState = WindowState.Minimized;
+        if (_pictureScale.ScaleX <= 1 || PlaybackControls.IsMouseOver) return;
+        _panStart = e.GetPosition(VideoViewport);
+        _didPan = false;
+        VideoViewport.CaptureMouse();
     }
-    private void MinimizeClicked(object sender, RoutedEventArgs e) => MinimizeViewing();
+    private void VideoMouseMove(object sender, MouseEventArgs e)
+    {
+        var current = e.GetPosition(VideoViewport);
+        if (_panStart is Point previous && e.LeftButton == MouseButtonState.Pressed)
+        {
+            var delta = current - previous;
+            if (Math.Abs(delta.X) + Math.Abs(delta.Y) > 1)
+            {
+                _picturePan.X += delta.X;
+                _picturePan.Y += delta.Y;
+                _didPan = true;
+            }
+            _panStart = current;
+        }
+        if (PlaybackOverlay.Visibility == Visibility.Visible &&
+            _lastOverlayPointer is Point last && (current - last).Length < 3) return;
+        _lastOverlayPointer = current;
+        PlaybackOverlay.Visibility = Visibility.Visible;
+        RestartOverlayTimer();
+    }
+    private void VideoClicked(object sender, MouseButtonEventArgs e)
+    {
+        if (_panStart != null)
+        {
+            _panStart = null;
+            VideoViewport.ReleaseMouseCapture();
+            if (_didPan) { _didPan = false; e.Handled = true; return; }
+        }
+        PlaybackOverlay.Visibility = PlaybackOverlay.Visibility == Visibility.Visible
+            ? Visibility.Collapsed : Visibility.Visible;
+        _lastOverlayPointer = e.GetPosition(VideoViewport);
+        RestartOverlayTimer();
+        e.Handled = true;
+    }
+    private void RestartOverlayTimer()
+    {
+        _overlayTimer.Stop();
+        if (PlaybackOverlay.Visibility == Visibility.Visible) _overlayTimer.Start();
+    }
+    private void PlaybackOverlayClicked(object sender, MouseButtonEventArgs e)
+    {
+        if (PlaybackControls.IsMouseOver)
+        {
+            e.Handled = true;
+            return;
+        }
+        PlaybackOverlay.Visibility = Visibility.Collapsed;
+        _overlayTimer.Stop();
+        _lastOverlayPointer = e.GetPosition(VideoViewport);
+        e.Handled = true;
+    }
+    private void HideViewing()
+    {
+        _overlayTimer.Stop();
+        PlaybackOverlay.Visibility = Visibility.Collapsed;
+        Hide();
+        ViewingChanged?.Invoke();
+    }
 
     public void CloseSession()
     {
@@ -216,10 +301,11 @@ public partial class CastWindow : Window
 
     public void ResumeViewing(CastSettings settings)
     {
+        if (settings.Placement.Mode == CastPlacementMode.Window &&
+            settings.Placement.Width == CastWindowSize.InApp) return;
+        Show();
         WindowState = WindowState.Normal;
         ApplyPlacement(settings.Placement, settings.Monitors);
-        Show();
-        Topmost = true;
         Activate();
         ViewingChanged?.Invoke();
     }
@@ -239,12 +325,18 @@ public partial class CastWindow : Window
     /// </summary>
     public CastPlacement ApplyPlacement(CastPlacement placement, IReadOnlyList<CastMonitor> monitors)
     {
-        SettingsPopup.IsOpen = false;
         var applied = CastSettings.CorrectPlacement(placement, monitors);
-        _mode = applied.Mode;
+        if (!_started) return applied;
+        if (applied.Mode == CastPlacementMode.Window && applied.Width == CastWindowSize.InApp)
+        {
+            SetInlineBounds(1280, 720);
+            if (IsVisible) HideViewing();
+            return applied;
+        }
+        if (!IsVisible) Show();
         // Settings can change while viewing is minimized. Keep the stream minimized until
         // the receiver explicitly resumes; ResumeViewing applies the latest placement.
-        if (WindowState == WindowState.Minimized) return applied;
+        if (!IsVisible || WindowState == WindowState.Minimized) return applied;
 
         switch (applied.Mode)
         {
@@ -265,23 +357,49 @@ public partial class CastWindow : Window
                 break;
             default:
                 WindowStyle = WindowStyle.SingleBorderWindow;
-                if (applied.Width > 0 && applied.Height > 0)
-                {
-                    WindowState = WindowState.Normal;
-                    MoveToPhysical((applied.X, applied.Y, applied.Width, applied.Height));
-                }
-                else
-                    WindowState = WindowState.Maximized;
+                WindowState = WindowState.Normal;
+                var monitor = CastMonitors.WorkingBoundsOf(applied.MonitorId);
+                var size = CastWindowSize.Resolve(applied, monitor.Width, monitor.Height, monitor.Width, monitor.Height);
+                var width = Math.Min(monitor.Width, Math.Max(MinWidth, size.Width));
+                var height = Math.Min(monitor.Height, Math.Max(MinHeight, size.Height));
+                var (x, y) = CastWindowSize.Position(applied, monitor.X, monitor.Y,
+                    monitor.Width, monitor.Height, (int)width, (int)height);
+                MoveToPhysical((x, y, (int)width, (int)height));
                 break;
         }
+
+        _controlsMonitor = applied.Mode == CastPlacementMode.AllMonitors
+            ? CastMonitors.WorkingBoundsOf(applied.MonitorId) : null;
+        Dispatcher.BeginInvoke(PositionPlaybackControls, DispatcherPriority.Loaded);
+        _lastOverlayPointer = null;
+        PlaybackOverlay.Visibility = Visibility.Visible;
+        RestartOverlayTimer();
+        // Raise once after a requested display change; this is not a permanent Topmost window.
+        Activate();
 
         return applied;
     }
 
-    /// <summary>Where the window is now, in the shape the settings record carries, so moving it
-    /// by hand is what the other device sees next.</summary>
-    public CastPlacement CurrentPlacement(string monitorId) =>
-        new(_mode, monitorId, (int)Left, (int)Top, (int)Width, (int)Height);
+    private void PositionPlaybackControls()
+    {
+        if (_controlsMonitor is not { } monitor)
+        {
+            PlaybackControls.HorizontalAlignment = HorizontalAlignment.Right;
+            PlaybackControls.VerticalAlignment = VerticalAlignment.Bottom;
+            PlaybackControls.Margin = new Thickness(8);
+            return;
+        }
+        PlaybackControls.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var corner = PointFromScreen(new Point(monitor.X + monitor.Width - 8,
+            monitor.Y + monitor.Height - 8));
+        PlaybackControls.HorizontalAlignment = HorizontalAlignment.Left;
+        PlaybackControls.VerticalAlignment = VerticalAlignment.Top;
+        PlaybackControls.Margin = new Thickness(
+            Math.Clamp(corner.X - PlaybackControls.DesiredSize.Width, 0,
+                Math.Max(0, VideoViewport.ActualWidth - PlaybackControls.DesiredSize.Width - 8)),
+            Math.Clamp(corner.Y - PlaybackControls.DesiredSize.Height, 0,
+                Math.Max(0, VideoViewport.ActualHeight - PlaybackControls.DesiredSize.Height - 8)), 0, 0);
+    }
 
     private void Draw(CastPicture picture)
     {
@@ -290,6 +408,7 @@ public partial class CastWindow : Window
         {
             _bitmap = new WriteableBitmap(picture.Width, picture.Height, 96, 96, PixelFormats.Bgra32, null);
             Picture.Source = _bitmap;
+            PictureChanged?.Invoke(_bitmap);
             CenterPicture();
         }
 
@@ -310,4 +429,13 @@ public partial class CastWindow : Window
         Width = bounds.Width / scaleX;
         Height = bounds.Height / scaleY;
     }
+
+    public void StartViewing(CastPlacement placement, IReadOnlyList<CastMonitor> monitors)
+    {
+        _started = true;
+        ApplyPlacement(placement, monitors);
+        if (IsVisible) Activate();
+    }
+
+    public void SetInlineBounds(int width, int height) => _decoder.SetOutputBounds(width, height);
 }

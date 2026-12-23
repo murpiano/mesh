@@ -5,22 +5,21 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
-import android.os.Build
 import android.os.SystemClock
-import android.provider.Settings
 import android.view.*
 import android.widget.*
 import com.mesh.R
 import com.mesh.core.CastMonitor
+import com.mesh.core.CastPlacement
+import com.mesh.core.CastPlacementMode
+import com.mesh.core.CastWindowSize
 import com.mesh.core.CastSettings
-import java.util.Locale
+import com.mesh.core.CastQualityTier
 
 /** Native focus/Back behavior, shared settings, and a touch-zoomable video viewport. */
 class CastReceiverDialog(context: Context, peerName: String,
@@ -36,12 +35,16 @@ class CastReceiverDialog(context: Context, peerName: String,
     private val video: SurfaceView
     private val jpeg: ImageView
     private val viewport: FrameLayout
-    private val toggle: Switch
+    private val toggle: ImageButton
     private val status: TextView
-    private val quality: SeekBar
+    private val quality: Spinner
     private val qualityLabel: TextView
     private val source: Spinner
-    private val zoomLabel: TextView
+    private var quarterTurns = 0
+    private var dragStartX = 0f
+    private var dragStartY = 0f
+    private var dragWindowX = 0
+    private var dragWindowY = 0
     private var settings: CastSettings? = null
     private var sources: List<CastMonitor> = emptyList()
     private var zoom = 1f
@@ -71,8 +74,7 @@ class CastReceiverDialog(context: Context, peerName: String,
     private val hostActivity = context as? Activity
     private var previousOrientation: Int? = null
     private val controlsHandler = Handler(Looper.getMainLooper())
-    private val hideControls = Runnable { if (findViewById<View>(R.id.receiverSettingsPanel).visibility != View.VISIBLE)
-        findViewById<View>(R.id.receiverSettingsButton).visibility = View.GONE }
+    private val hideControls = Runnable { hideControlButtons() }
     private var previousStatusBarColor: Int? = null
     var isViewing = false
         private set
@@ -81,6 +83,7 @@ class CastReceiverDialog(context: Context, peerName: String,
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         setContentView(R.layout.dialog_cast_receiver)
         findViewById<TextView>(R.id.receiverTitle).text = context.getString(R.string.screen_from_device, peerName)
+        findViewById<TextView>(R.id.receiverWindowTitle).text = context.getString(R.string.screen_from_device, peerName)
         video = findViewById(R.id.receiverVideo)
         jpeg = findViewById(R.id.receiverJpeg)
         viewport = findViewById(R.id.receiverViewport)
@@ -89,9 +92,8 @@ class CastReceiverDialog(context: Context, peerName: String,
         quality = findViewById(R.id.receiverQuality)
         qualityLabel = findViewById(R.id.receiverQualityLabel)
         source = findViewById(R.id.receiverSourceSelect)
-        zoomLabel = findViewById(R.id.receiverZoom)
-        toggle.setOnCheckedChangeListener { _, checked -> if (!updating) setSound(checked) }
-        findViewById<ImageButton>(R.id.receiverSettingsButton).setOnClickListener {
+        toggle.setOnClickListener { if (!updating) setSound(settings?.audio != true) }
+        val toggleSettings = View.OnClickListener {
             findViewById<View>(R.id.receiverSettingsPanel).apply {
                 visibility = if (visibility == View.VISIBLE) View.GONE else View.VISIBLE
             }
@@ -99,14 +101,17 @@ class CastReceiverDialog(context: Context, peerName: String,
                 controlsHandler.removeCallbacks(hideControls)
             else showControls()
         }
-        quality.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                qualityLabel.text = "Quality $value — smooth to sharp"
-                if (fromUser && !updating) settings?.copy(quality = value)?.let(settingsChanged)
+        findViewById<ImageButton>(R.id.receiverWindowSettings).setOnClickListener(toggleSettings)
+        qualityLabel.text = "Picture:"
+        quality.adapter = ArrayAdapter(context, R.layout.cast_spinner_item,
+            CastQualityTier.labels).also { it.setDropDownViewResource(R.layout.cast_spinner_item) }
+        quality.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (!updating) settings?.takeIf { it.quality != CastQualityTier.values[position] }
+                    ?.copy(quality = CastQualityTier.values[position])?.let(settingsChanged)
             }
-            override fun onStartTrackingTouch(bar: SeekBar) = Unit
-            override fun onStopTrackingTouch(bar: SeekBar) = Unit
-        })
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
         source.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
                 if (!updating) sources.getOrNull(position)?.let { monitor ->
@@ -117,29 +122,66 @@ class CastReceiverDialog(context: Context, peerName: String,
             }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
         }
-        findViewById<Button>(R.id.receiverMinimize).setOnClickListener { minimize() }
-        findViewById<Button>(R.id.receiverOverlayPermission).apply {
-            visibility = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context))
-                View.VISIBLE else View.GONE
-            setOnClickListener {
-                context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:${context.packageName}")))
+        findViewById<Button>(R.id.receiverCloseViewing).setOnClickListener { minimize() }
+        findViewById<Button>(R.id.receiverWindowMinimize).setOnClickListener { minimize() }
+        findViewById<Button>(R.id.receiverWindowClose).setOnClickListener { minimize() }
+        findViewById<TextView>(R.id.receiverRotate).setOnClickListener {
+            quarterTurns = (quarterTurns + 1) % 4
+            val angle = quarterTurns * 90f
+            video.rotation = angle
+            jpeg.rotation = angle
+            fit()
+        }
+        findViewById<Button>(R.id.receiverFullscreen).setOnClickListener { setDisplayMode(CastPlacementMode.FULLSCREEN) }
+        findViewById<ImageButton>(R.id.receiverInApp).setOnClickListener { minimize() }
+        findViewById<Button>(R.id.receiverWindow).setOnClickListener { setDisplayMode(CastPlacementMode.WINDOW) }
+        findViewById<Button>(R.id.receiverHalf).setOnClickListener { setDisplayMode(CastPlacementMode.WINDOW, CastWindowSize.HALF) }
+        findViewById<Button>(R.id.receiverQuarter).setOnClickListener { setDisplayMode(CastPlacementMode.WINDOW, CastWindowSize.QUARTER) }
+        val dragTouch = View.OnTouchListener drag@{ _, event ->
+            if (settings?.placement?.mode != CastPlacementMode.WINDOW) return@drag false
+            val host = window ?: return@drag false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragStartX = event.rawX; dragStartY = event.rawY
+                    dragWindowX = host.attributes.x; dragWindowY = host.attributes.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    host.attributes = host.attributes.apply {
+                        x = (dragWindowX + event.rawX - dragStartX).toInt().coerceAtLeast(0)
+                        y = (dragWindowY + event.rawY - dragStartY).toInt().coerceAtLeast(0)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    settings?.let { current ->
+                        settingsChanged(current.copy(placement = current.placement.copy(
+                            x = host.attributes.x, y = host.attributes.y)))
+                    }
+                    true
+                }
+                else -> false
             }
         }
+        findViewById<TextView>(R.id.receiverTitle).setOnTouchListener(dragTouch)
+        findViewById<TextView>(R.id.receiverWindowTitle).setOnTouchListener(dragTouch)
+        findViewById<Button>(R.id.receiverMoveLeft).setOnClickListener { moveWindow(-1, 0) }
+        findViewById<Button>(R.id.receiverMoveRight).setOnClickListener { moveWindow(1, 0) }
+        findViewById<Button>(R.id.receiverMoveUp).setOnClickListener { moveWindow(0, -1) }
+        findViewById<Button>(R.id.receiverMoveDown).setOnClickListener { moveWindow(0, 1) }
         video.holder.addCallback(this)
-        viewport.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit(); sizeSettingsPanel() }
+        viewport.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit() }
         viewport.isClickable = true
         viewport.contentDescription = context.getString(R.string.show_cast_controls)
         viewport.setOnClickListener {
             val panel = findViewById<View>(R.id.receiverSettingsPanel)
             if (panel.visibility == View.VISIBLE) {
                 panel.visibility = View.GONE
-                findViewById<View>(R.id.receiverSettingsButton).visibility = View.GONE
+                hideControlButtons()
                 lastTap = 0
             } else showControls()
         }
         viewport.setOnTouchListener { _, event -> handleTouch(event) }
-        zoomLabel.setOnClickListener { zoomTo(1f, viewport.width / 2f, viewport.height / 2f) }
         setOnDismissListener {
             isViewing = false
             controlsHandler.removeCallbacks(hideControls)
@@ -159,30 +201,21 @@ class CastReceiverDialog(context: Context, peerName: String,
     override fun show() {
         if (previousOrientation == null) previousOrientation = hostActivity?.requestedOrientation
         if (previousStatusBarColor == null) previousStatusBarColor = hostWindow?.statusBarColor
-        hostWindow?.statusBarColor = android.graphics.Color.BLACK
-        window?.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         window?.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         window?.statusBarColor = android.graphics.Color.BLACK
         window?.navigationBarColor = android.graphics.Color.BLACK
         window?.setBackgroundDrawableResource(android.R.color.black)
         super.show()
-        window?.statusBarColor = android.graphics.Color.BLACK
         isViewing = true
-        orientToPicture()
-        findViewById<View>(R.id.receiverSettingsButton).visibility = View.GONE
+        hideControlButtons()
         findViewById<View>(R.id.receiverSettingsPanel).visibility = View.GONE
-        findViewById<Button>(R.id.receiverOverlayPermission).visibility =
-            if (Settings.canDrawOverlays(context)) View.GONE else View.VISIBLE
-        window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window?.decorView?.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        applyDisplayMode(settings?.placement ?: CastPlacement(CastPlacementMode.WINDOW, "screen", 0, 0, 0, 0))
     }
 
     private fun orientToPicture() {
-        if (!isViewing || width <= 0 || height <= 0) return
+        if (!isViewing || settings?.placement?.mode == CastPlacementMode.WINDOW
+            || width <= 0 || height <= 0) return
         val target = if (width > height) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         if (hostActivity?.requestedOrientation != target) hostActivity?.requestedOrientation = target
@@ -194,7 +227,9 @@ class CastReceiverDialog(context: Context, peerName: String,
     }
 
     private fun showControls() {
-        findViewById<View>(R.id.receiverSettingsButton).visibility = View.VISIBLE
+        val floating = settings?.placement?.mode != CastPlacementMode.WINDOW
+        findViewById<View>(R.id.receiverSettingsPanel).visibility = if (floating) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.receiverCloseViewing).visibility = View.GONE
         controlsHandler.removeCallbacks(hideControls)
         controlsHandler.postDelayed(hideControls, 3000)
     }
@@ -204,6 +239,80 @@ class CastReceiverDialog(context: Context, peerName: String,
         previousStatusBarColor = null
     }
 
+    private fun hideControlButtons() {
+        findViewById<View>(R.id.receiverSettingsPanel).visibility = View.GONE
+        findViewById<View>(R.id.receiverCloseViewing).visibility = View.GONE
+    }
+
+    private fun setDisplayMode(mode: CastPlacementMode, size: Int = 0) {
+        val current = settings ?: return
+        val placement = current.placement.copy(mode = mode,
+            width = size, height = size)
+        if (current.placement != placement)
+            settingsChanged(current.copy(placement = placement))
+        findViewById<View>(R.id.receiverSettingsPanel).visibility = View.GONE
+        showControls()
+    }
+
+    private fun moveWindow(horizontal: Int, vertical: Int) {
+        val current = settings ?: return
+        if (current.placement.mode != CastPlacementMode.WINDOW) return
+        val metrics = context.resources.displayMetrics
+        val (width, height) = CastWindowSize.resolve(current.placement,
+            metrics.widthPixels, metrics.heightPixels, metrics.widthPixels, metrics.heightPixels)
+        val stepX = (metrics.widthPixels / 10).coerceAtLeast(1)
+        val stepY = (metrics.heightPixels / 10).coerceAtLeast(1)
+        val next = current.placement.copy(
+            x = (current.placement.x + horizontal * stepX).coerceIn(0, (metrics.widthPixels - width).coerceAtLeast(0)),
+            y = (current.placement.y + vertical * stepY).coerceIn(0, (metrics.heightPixels - height).coerceAtLeast(0)))
+        if (next != current.placement) settingsChanged(current.copy(placement = next))
+    }
+
+    private fun applyDisplayMode(placement: CastPlacement) {
+        if (!isViewing) return
+        if (placement.mode == CastPlacementMode.WINDOW && placement.width == CastWindowSize.IN_APP) {
+            minimize()
+            return
+        }
+        val window = window ?: return
+        findViewById<FrameLayout>(R.id.receiverRoot).foreground =
+            if (placement.mode == CastPlacementMode.WINDOW)
+                context.getDrawable(R.drawable.cast_window_frame) else null
+        findViewById<View>(R.id.receiverWindowBar).visibility =
+            if (placement.mode == CastPlacementMode.WINDOW) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.receiverPositionRow).visibility =
+            if (placement.mode == CastPlacementMode.WINDOW) View.VISIBLE else View.GONE
+        if (placement.mode == CastPlacementMode.WINDOW) hideControlButtons()
+        if (placement.mode == CastPlacementMode.WINDOW) {
+            restoreOrientation()
+            restoreStatusBar()
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            window.decorView.systemUiVisibility = 0
+            val metrics = context.resources.displayMetrics
+            window.setGravity(Gravity.TOP or Gravity.START)
+            window.attributes = window.attributes.apply {
+                x = placement.x.coerceAtLeast(0)
+                y = placement.y.coerceAtLeast(0)
+            }
+            val (windowWidth, windowHeight) = CastWindowSize.resolve(placement,
+                metrics.widthPixels, metrics.heightPixels,
+                (metrics.widthPixels * 0.82f).toInt(), (metrics.heightPixels * 0.82f).toInt())
+            window.setLayout(windowWidth.coerceIn(1, metrics.widthPixels),
+                windowHeight.coerceIn(1, metrics.heightPixels))
+        } else {
+            if (previousOrientation == null) previousOrientation = hostActivity?.requestedOrientation
+            if (previousStatusBarColor == null) previousStatusBarColor = hostWindow?.statusBarColor
+            hostWindow?.statusBarColor = android.graphics.Color.BLACK
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            orientToPicture()
+        }
+    }
+
     fun minimize() {
         if (!isViewing) return
         isViewing = false
@@ -211,7 +320,7 @@ class CastReceiverDialog(context: Context, peerName: String,
         restoreOrientation()
         restoreStatusBar()
         findViewById<View>(R.id.receiverSettingsPanel).visibility = View.GONE
-        findViewById<View>(R.id.receiverSettingsButton).visibility = View.GONE
+        hideControlButtons()
         hide()
         minimized()
     }
@@ -219,7 +328,7 @@ class CastReceiverDialog(context: Context, peerName: String,
     fun setSound(enabled: Boolean, notify: Boolean = true): Boolean {
         val allowed = enabled && manager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         if (!allowed) manager.abandonAudioFocusRequest(focus)
-        updating = true; toggle.isChecked = allowed; updating = false
+        updating = true; updateSoundIcon(allowed); updating = false
         if (notify) sound(allowed)
         if (allowed) { audioError = ""; showState(stateText) }
         if (enabled && !allowed) showState("Sound unavailable while another app has audio focus. Try Sound again.")
@@ -230,25 +339,46 @@ class CastReceiverDialog(context: Context, peerName: String,
         settings = next
         updating = true
         try {
-            quality.progress = next.quality
-            qualityLabel.text = "Quality ${next.quality} — smooth to sharp"
+            quality.setSelection(CastQualityTier.index(next.quality))
+            val selected = when {
+                next.placement.mode == CastPlacementMode.FULLSCREEN -> R.id.receiverFullscreen
+                next.placement.width == CastWindowSize.IN_APP -> R.id.receiverInApp
+                next.placement.width == CastWindowSize.HALF -> R.id.receiverHalf
+                next.placement.width == CastWindowSize.QUARTER -> R.id.receiverQuarter
+                else -> R.id.receiverWindow
+            }
+            listOf(R.id.receiverFullscreen, R.id.receiverWindow, R.id.receiverHalf, R.id.receiverQuarter)
+                .forEach { id ->
+                    findViewById<Button>(id).apply {
+                        isSelected = id == selected
+                        backgroundTintList = android.content.res.ColorStateList.valueOf(
+                            context.getColor(if (isSelected) R.color.bg_selected_active else R.color.bg_card))
+                    }
+                }
             if (sources.map { it.id } != next.monitors.map { it.id }) {
                 sources = next.monitors
-                source.adapter = object : ArrayAdapter<CastMonitor>(context, android.R.layout.simple_spinner_item, sources) {
+                source.adapter = object : ArrayAdapter<CastMonitor>(context, R.layout.cast_spinner_item, sources) {
                     override fun getView(position: Int, old: View?, parent: android.view.ViewGroup): View = label(position, old)
                     override fun getDropDownView(position: Int, old: View?, parent: android.view.ViewGroup): View = label(position, old)
                     private fun label(position: Int, old: View?): View = (old as? TextView ?: TextView(context)).apply {
                         text = sources[position].name
-                        textSize = 15f
+                        textSize = 13f
                         gravity = Gravity.CENTER
-                        minHeight = (48 * resources.displayMetrics.density).toInt()
+                        minHeight = (36 * resources.displayMetrics.density).toInt()
                         setTextColor(context.getColor(R.color.text_primary))
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     }
                 }
             }
             source.setSelection(sources.indexOfFirst { it.id == next.placement.monitorId }.coerceAtLeast(0))
-            toggle.isChecked = next.audio
+            updateSoundIcon(next.audio)
+            applyDisplayMode(next.placement)
         } finally { updating = false }
+    }
+
+    private fun updateSoundIcon(enabled: Boolean) {
+        toggle.setImageResource(if (enabled) R.drawable.cast_sound_on_icon else R.drawable.cast_sound_off_icon)
+        toggle.contentDescription = if (enabled) "Sound on" else "Sound off"
     }
 
     fun showState(text: String) {
@@ -259,13 +389,6 @@ class CastReceiverDialog(context: Context, peerName: String,
     }
     fun showAudioError(text: String) { audioError = text; showState(stateText) }
     fun videoSize(w: Int, h: Int) { if (w > 0 && h > 0) { width = w; height = h; orientToPicture(); fit() } }
-    private fun sizeSettingsPanel() {
-        if (viewport.width <= 0) return
-        val panel = findViewById<View>(R.id.receiverSettingsPanel)
-        val params = panel.layoutParams as FrameLayout.LayoutParams
-        val width = minOf(viewport.width, (420 * context.resources.displayMetrics.density).toInt())
-        if (params.width != width) { params.width = width; panel.layoutParams = params }
-    }
     fun showJpeg(bytes: ByteArray) {
         if (!isViewing) return
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
@@ -276,7 +399,10 @@ class CastReceiverDialog(context: Context, peerName: String,
     }
     private fun fit() {
         if (width <= 0 || height <= 0 || viewport.width <= 0 || viewport.height <= 0) return
-        val scale = minOf(viewport.width.toDouble() / width, viewport.height.toDouble() / height)
+        val rotated = quarterTurns % 2 != 0
+        val scale = if (rotated)
+            minOf(viewport.width.toDouble() / height, viewport.height.toDouble() / width)
+        else minOf(viewport.width.toDouble() / width, viewport.height.toDouble() / height)
         val w = maxOf(1, (width * scale).toInt()); val h = maxOf(1, (height * scale).toInt())
         if (video.layoutParams.width != w || video.layoutParams.height != h)
             video.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
@@ -303,8 +429,6 @@ class CastReceiverDialog(context: Context, peerName: String,
             view.scaleX = zoom; view.scaleY = zoom
             view.translationX = panX; view.translationY = panY
         }
-        zoomLabel.visibility = if (zoom > 1.02f) View.VISIBLE else View.GONE
-        zoomLabel.text = String.format(Locale.US, "%.1f× · Fit", zoom)
     }
 
     private fun handleTouch(event: MotionEvent): Boolean {

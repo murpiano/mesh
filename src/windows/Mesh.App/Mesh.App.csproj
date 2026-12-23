@@ -6,6 +6,11 @@
          Bundling a decoder instead would add tens of megabytes to the single-file release. -->
     <PackageReference Include="Vortice.MediaFoundation" Version="3.8.3" />
     <PackageReference Include="NAudio" Version="2.4.0" />
+    <ProjectReference Include="..\third_party\classic-cast\RikRealization.ClassicCast.Media\RikRealization.ClassicCast.Media.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\third_party\classic-cast\LICENSE" Link="ThirdParty\ClassicCast-LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\third_party\classic-cast\NOTICE" Link="ThirdParty\ClassicCast-NOTICE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Resources\signature.png" />

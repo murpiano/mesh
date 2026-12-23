@@ -74,7 +74,7 @@ class RemoteControlFragment : Fragment(R.layout.fragment_remote_control) {
                         ?: throw java.io.IOException("PC sent an invalid picture.")
                     frame?.recycle(); frame = bitmap
                     image.setImageBitmap(bitmap)
-                    status.text = "Connected · tap screen to click"
+                    status.text = "Connected (tap screen to click)"
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { status.text = e.message ?: "PC screen unavailable." }
                 if (!refreshRequested) delay(1000)

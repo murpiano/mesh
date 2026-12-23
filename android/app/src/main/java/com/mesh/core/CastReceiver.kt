@@ -108,6 +108,7 @@ class CastReceiver(
                 CastFrameType.VIDEO_CONFIG -> {
                     release(video); video = null; waitingKey = true; announced = false
                     videoConfig = CastCodecConfig.video(frame.payload)
+                    videoConfig?.let { size(it.width, it.height) }
                     configureVideo()
                 }
                 CastFrameType.VIDEO_KEY, CastFrameType.VIDEO_DELTA -> {

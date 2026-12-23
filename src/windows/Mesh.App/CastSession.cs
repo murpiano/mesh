@@ -83,7 +83,8 @@ public sealed class CastSession : IDisposable
         var settings = new CastSettings(
             Quality: 50,
             Audio: false,
-            Placement: new CastPlacement(CastPlacementMode.Window, primary, 0, 0, 0, 0),
+            Placement: new CastPlacement(CastPlacementMode.Window, primary, 0, 0,
+                CastWindowSize.InApp, CastWindowSize.InApp),
             Monitors: monitors);
         return new CastSession(castId, peerUuid, listener, ticket, window, settings);
     }
@@ -95,11 +96,7 @@ public sealed class CastSession : IDisposable
         Window.Closed += (_, _) => End("The window was closed.");
         Window.DecodeFailed += reason => End(reason);
         Window.RenderSettings(Settings);
-        Window.WindowStyle = WindowStyle.None;
-        Window.WindowState = WindowState.Maximized;
-        Window.Topmost = true;
-        Window.Show();
-        Window.Activate();
+        Window.StartViewing(Settings.Placement, Settings.Monitors);
         _ = Task.Run(RunAsync);
         _ = Task.Run(DecodeAsync);
     }
@@ -254,7 +251,7 @@ public sealed class CastSession : IDisposable
         }
         Window.Dispatcher.Invoke(() =>
         {
-            if (Window.IsVisible) Window.CloseSession();
+            Window.CloseSession();
         });
     }
 }

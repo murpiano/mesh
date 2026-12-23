@@ -24,6 +24,8 @@ CloseApplications=yes
 
 [Files]
 Source: "..\publish\Mesh.App.exe"; DestDir: "{app}"; DestName: "Mesh.exe"; Flags: ignoreversion
+Source: "..\publish\ThirdParty\ClassicCast-LICENSE"; DestDir: "{app}\ThirdParty"; Flags: ignoreversion
+Source: "..\publish\ThirdParty\ClassicCast-NOTICE"; DestDir: "{app}\ThirdParty"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Mesh"; Filename: "{app}\Mesh.exe"; WorkingDir: "{app}"
