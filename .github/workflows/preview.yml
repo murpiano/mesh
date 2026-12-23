@@ -28,6 +28,7 @@ jobs:
         run: |
           mkdir -p _site
           cp preview/index.html _site/index.html
+          cp preview/app.js preview/style.css _site/
           sed -i "s/__COMMIT__/$GITHUB_SHA/" _site/index.html
           cp src/windows/Mesh.App/Resources/signature-pointer.html _site/signature-pointer.html
       - uses: actions/upload-pages-artifact@v3
@@ -46,7 +47,9 @@ jobs:
       - name: Verify published preview
         run: |
           for attempt in {1..12}; do
-            if curl -fsSL https://murpiano.github.io/mesh/ | grep -q "$GITHUB_SHA"; then
+            if curl -fsSL https://murpiano.github.io/mesh/ | grep -q "$GITHUB_SHA" && \
+               curl -fsSLo /dev/null https://murpiano.github.io/mesh/app.js && \
+               curl -fsSLo /dev/null https://murpiano.github.io/mesh/style.css; then
               exit 0
             fi
             sleep 5
