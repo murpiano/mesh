@@ -9,6 +9,8 @@ import android.media.projection.MediaProjection
 import android.os.Bundle
 import android.os.Build
 import android.view.Surface
+import com.mesh.cast.CastVideoCanvas
+import com.mesh.cast.GoogleCastProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +33,8 @@ class ScreenCaster(
     private val projection: MediaProjection,
     private val channel: CastFrameWriter,
     private val scope: CoroutineScope,
-    private val screenDpi: Int
+    private val screenDpi: Int,
+    private val googleCastCanvas: Boolean = false
 ) {
     /** Called once when the cast ends by itself: the system revoked the capture, the encoder
      * failed, or the media plane died. Never called by [stop]. */
@@ -41,6 +44,8 @@ class ScreenCaster(
     private var codec: MediaCodec? = null
     private var inputSurface: Surface? = null
     private var virtualDisplay: VirtualDisplay? = null
+    private var videoCanvas: CastVideoCanvas? = null
+    private var turns = 0
     private var pump: Job? = null
     private val profileUpdates = Channel<CastProfile>(Channel.CONFLATED)
     private var reconfigure: Job? = null
@@ -71,7 +76,10 @@ class ScreenCaster(
             if (stopped || width <= 0 || height <= 0 || (captureWidth == width && captureHeight == height)) return
             captureWidth = width
             captureHeight = height
-            applyProfile(CastQuality.profileFor(quality, width, height))
+            if (googleCastCanvas) {
+                videoCanvas?.resizeSource(width, height)
+                runCatching { virtualDisplay?.resize(width, height, screenDpi) }
+            } else applyProfile(profileFor(quality, width, height))
         }
 
         override fun onStop() {
@@ -95,7 +103,7 @@ class ScreenCaster(
             }
         }
         projection.registerCallback(projectionCallback, null)
-        startEncoder(CastQuality.profileFor(quality, width, height))
+        startEncoder(profileFor(quality, width, height))
         if (!stopped) reconfigure = scope.launch {
             // Finish each rebuild before applying the latest slider value. Concurrent rebuilds
             // can otherwise tear down the encoder another update has just started.
@@ -116,7 +124,7 @@ class ScreenCaster(
 
     fun applyQuality(next: Int) {
         quality = next
-        applyProfile(CastQuality.profileFor(next, captureWidth, captureHeight))
+        applyProfile(profileFor(next, captureWidth, captureHeight))
     }
 
     private suspend fun updateEncoder(next: CastProfile) {
@@ -148,7 +156,16 @@ class ScreenCaster(
         this.quality = quality
         captureWidth = screenWidth
         captureHeight = screenHeight
-        applyProfile(CastQuality.profileFor(quality, screenWidth, screenHeight))
+        applyProfile(profileFor(quality, screenWidth, screenHeight))
+    }
+
+    private fun profileFor(quality: Int, width: Int, height: Int): CastProfile =
+        if (googleCastCanvas) GoogleCastProfile.forQuality(quality)
+        else CastQuality.profileFor(quality, width, height)
+
+    fun rotateGoogleCast(turns: Int) {
+        this.turns = turns and 3
+        videoCanvas?.rotate(this.turns)
     }
 
     /** Switches the phone's sound on or off while the cast runs. Only apps that allow being
@@ -191,6 +208,8 @@ class ScreenCaster(
         pump = null
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
+        videoCanvas?.close()
+        videoCanvas = null
         codec = null  // pumpFrames holds its own local reference and releases it in finally
         runCatching { inputSurface?.release() }
         inputSurface = null
@@ -232,25 +251,31 @@ class ScreenCaster(
             DebugLog.write("ScreenCaster: ${encoder.name} ${next.width}x${next.height} ${next.frameRate}fps bitrate=$bitrate quality=$quality")
 
             val display = virtualDisplay
+            val captureSurface = if (googleCastCanvas) CastVideoCanvas(surface,
+                next.width, next.height, captureWidth, captureHeight, turns, ::end).also {
+                    videoCanvas = it
+                }.inputSurface else surface
             if (display == null) virtualDisplay = projection.createVirtualDisplay(
                 "mesh-cast",
-                next.width,
-                next.height,
+                if (googleCastCanvas) captureWidth else next.width,
+                if (googleCastCanvas) captureHeight else next.height,
                 screenDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                surface,
+                captureSurface,
                 null,
                 null)
             else {
                 // Android 14+ permits createVirtualDisplay only once per projection consent.
                 // Keep the capture alive and replace only the encoder's input surface.
-                display.resize(next.width, next.height, screenDpi)
-                display.surface = surface
+                display.resize(if (googleCastCanvas) captureWidth else next.width,
+                    if (googleCastCanvas) captureHeight else next.height, screenDpi)
+                display.surface = captureSurface
             }
             pump = scope.launch(Dispatchers.IO) { pumpFrames(encoder) }
         } catch (e: Exception) {
             // pump was never started, so clean up the partial encoder directly
             runCatching { codec?.stop() }; runCatching { codec?.release() }; codec = null
+            videoCanvas?.close(); videoCanvas = null
             runCatching { inputSurface?.release() }; inputSurface = null
             end("The phone could not start encoding: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -309,6 +334,8 @@ class ScreenCaster(
         pump = null
         runCatching { virtualDisplay?.surface = null }
         job?.cancelAndJoin()
+        videoCanvas?.close()
+        videoCanvas = null
         codec = null
         runCatching { inputSurface?.release() }
         inputSurface = null
@@ -326,6 +353,8 @@ class ScreenCaster(
         pump = null
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
+        videoCanvas?.close()
+        videoCanvas = null
         codec = null
         runCatching { inputSurface?.release() }
         inputSurface = null

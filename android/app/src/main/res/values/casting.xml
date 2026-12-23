@@ -9,6 +9,9 @@
     <string name="cast_tech_google_media">Photo/video (Google Cast)</string>
     <string name="cast_tech_wireless">Screen (Miracast)</string>
     <string name="cast_screen_available">Choose %1$s in Android Cast, then select Entire screen.</string>
+    <string name="cast_screen_direct_available">Ready to cast your screen to %1$s.</string>
+    <string name="cast_connecting_google_screen">Connecting to the TV screen receiver…</string>
+    <string name="cast_audio_unavailable">Audio transmission is unavailable for this type of device.</string>
     <string name="cast_media_available">Send a photo or video to %1$s.</string>
     <string name="cast_choose_media">Choose photo or video</string>
     <string name="cast_route_not_detected">No %1$s route was detected for %2$s.</string>

@@ -11,6 +11,7 @@ import android.widget.CompoundButton
 import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 import android.widget.Spinner
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -69,7 +70,10 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
     private var settingsGroup: LinearLayout? = null
     private var qualityLabel: TextView? = null
     private var qualitySelect: Spinner? = null
+    private var googleRotate: TextView? = null
     private var audioSwitch: Switch? = null
+    private var audioUnavailableTap: View? = null
+    private var placementScroll: View? = null
     private var placementGroup: LinearLayout? = null
     private var monitorRow: LinearLayout? = null
     private var monitorSelect: Spinner? = null
@@ -93,14 +97,23 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
     private var receiveHeight = 0
     private var systemRoutes: SystemVideoRoutes? = null
     private var chosenTechnology = 0
+    private var googleScreenAudio = true
+    private fun googleScreenRoute(): SystemVideoRoute? {
+        if (arguments?.getString("googleRoute") == null) return null
+        val routes = systemRoutes?.list().orEmpty()
+        val id = arguments?.getString("systemRoute")
+        val name = arguments?.getString("peerName")
+        return routes.firstOrNull { it.id == id } ?:
+            routes.filter { it.name.equals(name, ignoreCase = true) }.singleOrNull()
+    }
     private val castNames: List<String> get() = listOf(
         getString(R.string.cast_tech_mesh), getString(R.string.cast_tech_google_screen),
         getString(R.string.cast_tech_google_media), getString(R.string.cast_tech_wireless))
     private fun available(index: Int): Boolean = when (index) {
         MESH_SCREEN -> mainActivity.isReceivingMinimized(peerUuid) ||
             (mainActivity.peerSupportsCast(peerUuid) && mainActivity.isActivePeer(peerUuid))
-        GOOGLE_SCREEN, GOOGLE_MEDIA -> !mainActivity.isTelevision &&
-            arguments?.getString("googleRoute") != null
+        GOOGLE_SCREEN -> !mainActivity.isTelevision && arguments?.getString("googleRoute") != null
+        GOOGLE_MEDIA -> !mainActivity.isTelevision && arguments?.getString("googleRoute") != null
         WIRELESS_DISPLAY -> !mainActivity.isTelevision &&
             arguments?.getString("systemRoute") != null && arguments?.getString("googleRoute") == null
         else -> false
@@ -114,12 +127,51 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
     private fun setSettingsEditable(enabled: Boolean) {
         settingsEditable = enabled
         val group = settingsGroup ?: return
+        qualityLabel?.visibility = View.VISIBLE
+        qualitySelect?.visibility = View.VISIBLE
+        placementScroll?.visibility = View.VISIBLE
+        audioUnavailableTap?.visibility = View.GONE
+        audioSwitch?.alpha = 1f
         fun apply(view: View) {
             view.isEnabled = enabled
             if (view is ViewGroup) for (index in 0 until view.childCount) apply(view.getChildAt(index))
         }
         apply(group)
         group.alpha = if (enabled) 1f else 0.35f
+    }
+
+    private fun showGoogleScreenControls() {
+        setSettingsEditable(false)
+        settingsGroup?.alpha = 1f
+        settingsGroup?.isEnabled = true
+        googleRotate?.visibility = View.VISIBLE
+        qualityLabel?.visibility = View.GONE
+        qualitySelect?.apply {
+            visibility = View.VISIBLE
+            isEnabled = true
+            alpha = 1f
+        }
+        googleRotate?.isEnabled = true
+        googleRotate?.alpha = 1f
+        rendering = true
+        qualitySelect?.setSelection(CastQualityTier.index(mainActivity.googleScreenQuality))
+        rendering = false
+        placementScroll?.visibility = View.GONE
+        monitorRow?.visibility = View.GONE
+        val active = mainActivity.outgoingCast()?.kind == "google_stream"
+        val supported = if (active) mainActivity.googleScreenAudioAvailable
+            else android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q
+        rendering = true
+        audioSwitch?.isChecked = if (active) mainActivity.googleScreenAudioEnabled
+            else googleScreenAudio && supported
+        rendering = false
+        audioSwitch?.isEnabled = supported
+        audioSwitch?.alpha = if (supported) 1f else 0.35f
+        audioUnavailableTap?.apply {
+            visibility = if (supported) View.GONE else View.VISIBLE
+            isEnabled = true
+            contentDescription = getString(R.string.cast_audio_unavailable)
+        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -170,12 +222,25 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
         receivePlayer?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitReceiveVideo() }
         view.findViewById<Button>(R.id.castReceiveExpand).setOnClickListener { mainActivity.resumeReceiving() }
         if (!mainActivity.isTelevision) {
-            systemRoutes = SystemVideoRoutes(requireContext()) { view.post { render() } }.also { it.start() }
+            systemRoutes = SystemVideoRoutes(requireContext()) { view.post { render() } }.also {
+                it.start(activeScan = true)
+            }
         }
+        googleScreenAudio = requireContext().getSharedPreferences("mesh_settings", 0)
+            .getBoolean("google_screen_audio", true)
         settingsGroup = view.findViewById(R.id.castSettingsGroup)
         qualityLabel = view.findViewById(R.id.castQualityLabel)
         qualitySelect = view.findViewById(R.id.castQualitySelect)
+        googleRotate = view.findViewById<TextView>(R.id.castGoogleRotate).also { rotate ->
+            rotate.setOnClickListener { mainActivity.rotateGoogleScreen() }
+        }
         audioSwitch = view.findViewById(R.id.castAudioSwitch)
+        audioUnavailableTap = view.findViewById<View>(R.id.castAudioUnavailableTap).also {
+            it.setOnClickListener {
+                Toast.makeText(requireContext(), R.string.cast_audio_unavailable, Toast.LENGTH_SHORT).show()
+            }
+        }
+        placementScroll = view.findViewById(R.id.castPlacementScroll)
         placementGroup = view.findViewById(R.id.castPlacementGroup)
         monitorRow = view.findViewById(R.id.castMonitorRow)
         monitorSelect = view.findViewById(R.id.castMonitorSelect)
@@ -264,7 +329,11 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
             when (chosenTechnology) {
                 MESH_SCREEN -> if (mainActivity.isCasting(peerUuid)) mainActivity.stopCast() else mainActivity.startCast(peerUuid)
                 GOOGLE_MEDIA -> arguments?.getString("googleRoute")?.let { mainActivity.googleCast?.open(it) }
-                GOOGLE_SCREEN, WIRELESS_DISPLAY -> try {
+                GOOGLE_SCREEN -> arguments?.getString("googleRoute")?.let {
+                    mainActivity.startGoogleScreenCast(peerUuid, it)
+                    render()
+                }
+                WIRELESS_DISPLAY -> try {
                     mainActivity.beginSystemCast(peerUuid)
                     startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
                 } catch (_: ActivityNotFoundException) {
@@ -282,14 +351,25 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
             CastQualityTier.labels).also { it.setDropDownViewResource(R.layout.cast_spinner_item) }
         qualitySelect?.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, selected: View?, index: Int, id: Long) {
-                if (!rendering && settingsEditable) current().takeIf { it.quality != CastQualityTier.values[index] }
+                if (rendering) return
+                if (chosenTechnology == GOOGLE_SCREEN && mainActivity.outgoingCast()?.let {
+                        it.kind == "google_stream" && it.target != peerUuid
+                    } != true) mainActivity.setGoogleScreenQuality(CastQualityTier.values[index])
+                else if (settingsEditable) current().takeIf { it.quality != CastQualityTier.values[index] }
                     ?.let { send(it.copy(quality = CastQualityTier.values[index])) }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
 
         audioSwitch?.setOnCheckedChangeListener { _: CompoundButton, checked: Boolean ->
-            if (!rendering && settingsEditable) send(current().copy(audio = checked))
+            if (rendering) return@setOnCheckedChangeListener
+            if (chosenTechnology == GOOGLE_SCREEN) {
+                googleScreenAudio = checked
+                if (mainActivity.outgoingCast()?.kind == "google_stream")
+                    mainActivity.setGoogleScreenAudio(checked)
+                else requireContext().getSharedPreferences("mesh_settings", 0).edit()
+                    .putBoolean("google_screen_audio", checked).apply()
+            } else if (settingsEditable) send(current().copy(audio = checked))
         }
 
         render()
@@ -309,7 +389,10 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
         settingsGroup = null
         qualityLabel = null
         qualitySelect = null
+        googleRotate = null
         audioSwitch = null
+        audioUnavailableTap = null
+        placementScroll = null
         placementGroup = null
         monitorRow = null
         monitorSelect = null
@@ -409,6 +492,7 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
         }
         settingsGroup?.visibility = View.VISIBLE
         setSettingsEditable(chosenTechnology == MESH_SCREEN)
+        googleRotate?.visibility = View.GONE
         renderSettings(current())
         if (active != null) {
             val activeIndex = castNames.indexOf(active.technology)
@@ -422,7 +506,9 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
         meshHint?.visibility = if (active == null && setupHint != null && chosenTechnology != MESH_SCREEN)
             View.VISIBLE else View.GONE
         if (active != null) {
-            stateText?.text = if (active.kind == "mesh" && active.target == peerUuid &&
+            stateText?.text = if (active.kind == "google_stream" && !mainActivity.googleScreenStreamReady)
+                getString(R.string.cast_connecting_google_screen)
+            else if (active.kind == "mesh" && active.target == peerUuid &&
                 mainActivity.castCapturePaused) getString(R.string.cast_selected_app_paused)
             else getString(R.string.cast_active_on_device,
                 if (active.target == peerUuid) arguments?.getString("peerName") else active.target,
@@ -433,6 +519,9 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
             settingsGroup?.visibility = View.VISIBLE
             setSettingsEditable(settings != null && mode == 2)
             if (settings != null) renderSettings(settings)
+            if (active.kind == "google_stream" && active.target == peerUuid &&
+                mainActivity.googleScreenStreamReady) showGoogleScreenControls()
+            else if (active.kind != "mesh") settingsGroup?.visibility = View.GONE
             return
         }
         if (!available(chosenTechnology)) {
@@ -449,11 +538,16 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
         toggleButton?.visibility = View.VISIBLE
         if (chosenTechnology != MESH_SCREEN) {
             stateText?.text = getString(
-                if (chosenTechnology == GOOGLE_MEDIA) R.string.cast_media_available
-                else R.string.cast_screen_available, arguments?.getString("peerName"))
+                when (chosenTechnology) {
+                    GOOGLE_MEDIA -> R.string.cast_media_available
+                    GOOGLE_SCREEN -> R.string.cast_screen_direct_available
+                    else -> R.string.cast_screen_available
+                }, arguments?.getString("peerName"))
             toggleButton?.setText(if (chosenTechnology == GOOGLE_MEDIA) R.string.cast_choose_media
+                else if (chosenTechnology == GOOGLE_SCREEN) R.string.cast_this_screen
                 else R.string.cast_open_settings)
             setSettingsEditable(false)
+            if (chosenTechnology == GOOGLE_SCREEN) showGoogleScreenControls()
             return
         }
         val casting = mainActivity.isCasting(peerUuid)
