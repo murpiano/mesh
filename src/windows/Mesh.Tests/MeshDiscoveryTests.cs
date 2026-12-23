@@ -118,6 +118,33 @@ public class MeshDiscoveryTests
     }
 
     [Fact]
+    public async Task GoogleCastReceiver_IsFoundByFriendlyName_WithoutMeshAdvertisement()
+    {
+        var found = new TaskCompletionSource<DiscoveredDevice>();
+        using var browser = new MeshDiscovery();
+        browser.StartBrowsing(_ => { });
+        browser.StartCastBrowsing(device =>
+        {
+            if (device.Uuid == "google-cast:test-cast-tv") found.TrySetResult(device);
+        });
+
+        using var mdns = new MulticastService();
+        using var discovery = new ServiceDiscovery(mdns);
+        var profile = new ServiceProfile("AI PONT", "_googlecast._tcp", 8009);
+        profile.AddProperty("id", "test-cast-tv");
+        profile.AddProperty("fn", "AI PONT");
+        profile.AddProperty("ca", "4");
+        discovery.Advertise(profile);
+        mdns.Start();
+        discovery.Announce(profile);
+
+        var device = await found.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("AI PONT", device.Name);
+        Assert.Equal("google-cast", device.Platform);
+        Assert.Equal(8009, device.Port);
+    }
+
+    [Fact]
     public void Advertise_DoesNotThrow_WhenCalledTwiceWithSamePort()
     {
         using var advertiser = new MeshDiscovery();

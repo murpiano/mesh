@@ -1,10 +1,31 @@
 <resources>
-    <string name="system_cast">Трансляция на ТВ</string>
-    <string name="cast_miracast">Экран · Miracast</string>
-    <string name="cast_google">Фото и видео · Google Cast</string>
+    <string name="cast_tech_mesh">Экран (Mesh)</string>
+    <string name="receiver_fullscreen">На весь экран</string>
+    <string name="receiver_window">В окне</string>
+    <string name="receiver_half">Среднее окно (½ экрана)</string>
+    <string name="receiver_quarter">Малое окно (¼ экрана)</string>
+    <string name="receiver_close_viewing">Закрыть окно просмотра</string>
+    <string name="cast_tech_google_screen">Экран (Google Cast)</string>
+    <string name="cast_tech_google_media">Фото/видео (Google Cast)</string>
+    <string name="cast_tech_wireless">Экран (Miracast)</string>
+    <string name="cast_screen_available">Выберите %1$s в настройках трансляции Android, затем «Весь экран».</string>
+    <string name="cast_media_available">Отправьте фото или видео на %1$s.</string>
+    <string name="cast_choose_media">Выбрать фото или видео</string>
+    <string name="cast_route_not_detected">Маршрут %1$s для %2$s не обнаружен.</string>
+    <string name="cast_no_routes">Для %1$s не обнаружен маршрут трансляции.</string>
+    <string name="cast_mesh_pair_hint">Подключитесь к %1$s в списке устройств, чтобы сопрячься через Mesh и транслировать экран.</string>
+    <string name="cast_mesh_connect_hint">Подключитесь к %1$s в списке устройств, чтобы транслировать экран через Mesh.</string>
+    <string name="cast_mesh_offline_hint">Убедитесь, что %1$s доступен в сети, затем подключитесь к нему в списке устройств для трансляции через Mesh.</string>
+    <string name="cast_active_on_device">Трансляция на %1$s через %2$s.</string>
+    <string name="cast_peer_busy_sharing">%1$s занят трансляцией экрана. Сначала остановите трансляцию на %1$s.</string>
+    <string name="cast_selected_app_paused">Выбранное приложение скрыто. Откройте его снова для продолжения трансляции или начните новую трансляцию всего экрана, чтобы переключаться между приложениями.</string>
+    <string name="cast_stop_in_android">Остановить в настройках Android</string>
+    <string name="system_cast">Зеркалировать экран на ТВ</string>
+    <string name="cast_miracast">Экран (системная трансляция)</string>
+    <string name="cast_google">Фото и видео (Google Cast)</string>
     <string name="cast_cancel">Отмена</string>
-    <string name="cast_open_settings">Открыть беспроводной экран</string>
-    <string name="cast_miracast_help">На телевизоре откройте зеркалирование экрана или Miracast. На следующем экране включите беспроводной дисплей и выберите телевизор. При необходимости подтвердите подключение на ТВ.\n\nДля Xiaomi требуется выключить точку доступа Wi-Fi. При этом подключённые к ней устройства отключатся. Mesh не изменяет сеть автоматически.\n\nТелефон и телевизор должны поддерживать Miracast. Система управляет передачей экрана и звука.</string>
+    <string name="cast_open_settings">Выбрать ТВ</string>
+    <string name="cast_miracast_help">Выберите телевизор в системных настройках трансляции телефона. Если его нет в списке, включите зеркалирование на ТВ. В системном запросе выберите «Весь экран», чтобы показывать PDF и другие приложения.\n\nНа Xiaomi при необходимости выключите точку доступа Wi-Fi; подключённые к ней устройства отключатся. Mesh не меняет настройки сети. Телефон и ТВ должны поддерживать совместимый системный маршрут, например зеркалирование Google Cast или Miracast.</string>
     <string name="system_cast_unavailable">Системная трансляция недоступна на этом телефоне. Используйте быстрые настройки, Google Home для совместимого ТВ или Mesh на обоих устройствах.</string>
     <string name="cast_routes_help">Выберите телевизор для передачи фото или видео. Выбранный файл передаётся по локальной сети до остановки. Для устройств Mesh выполните сопряжение и откройте вкладку трансляции.</string>
 </resources>

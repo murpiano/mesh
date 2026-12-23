@@ -17,11 +17,43 @@ public enum CastPlacementMode
 /// controls window placement; for PC-to-phone it belongs to the sender and selects the source.</summary>
 public sealed record CastMonitor(string Id, string Name, int Width, int Height, bool IsPrimary);
 
-/// <summary>Where the receiver window sits, or which PC monitor is the outbound source.
-/// <see cref="X"/>/<see cref="Y"/>/<see cref="Width"/>/<see
-/// cref="Height"/> only mean anything in <see cref="CastPlacementMode.Window"/>; the other modes
-/// carry the last known rectangle so going back to a window restores it.</summary>
+/// <summary>Where the receiver window opens, or which PC monitor is the outbound source.
+/// Window presets reset the rectangle; dragging and resizing the open window stay local.</summary>
 public sealed record CastPlacement(CastPlacementMode Mode, string MonitorId, int X, int Y, int Width, int Height);
+
+/// <summary>Receiver-relative window presets. Negative sizes remain valid signed placement
+/// fields on the wire; older peers display their ordinary window instead of disconnecting.</summary>
+public static class CastWindowSize
+{
+    public const int Half = -1;
+    public const int Quarter = -2;
+    public const int InApp = -3;
+
+    public static CastPlacement Window(CastPlacement placement, int preset) => placement with
+    {
+        Mode = CastPlacementMode.Window,
+        X = 0, Y = 0, Width = preset, Height = preset
+    };
+
+    public static (int Width, int Height) Resolve(CastPlacement placement, int screenWidth,
+        int screenHeight, int defaultWidth, int defaultHeight)
+    {
+        if (placement.Width == Half && placement.Height == Half)
+            return (screenWidth / 2, screenHeight);
+        if (placement.Width == Quarter && placement.Height == Quarter)
+            return (screenWidth / 2, screenHeight / 2);
+        return (placement.Width > 0 ? placement.Width : screenWidth,
+            placement.Height > 0 ? placement.Height : screenHeight);
+    }
+
+    public static (int X, int Y) Position(CastPlacement placement, int monitorX, int monitorY,
+        int monitorWidth, int monitorHeight, int windowWidth, int windowHeight)
+    {
+        // A new preset always opens at the chosen monitor's origin. The user can then
+        // move the WPF window freely without that temporary geometry entering settings.
+        return (monitorX, monitorY);
+    }
+}
 
 /// <summary>
 /// Everything about a running cast that either device can change: how the picture is encoded,

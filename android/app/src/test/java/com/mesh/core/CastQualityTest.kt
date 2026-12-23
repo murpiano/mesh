@@ -9,32 +9,32 @@ class CastQualityTest {
     private val screenHeight = 2400
 
     @Test
-    fun `the smooth end runs at full frame rate and scales down`() {
+    fun `144p caps both screen dimensions and keeps 60 fps`() {
         val profile = CastQuality.profileFor(0, screenWidth, screenHeight)
 
         assertEquals(60, profile.frameRate)
-        assertEquals(1920, maxOf(profile.width, profile.height))
+        assertEquals(144, minOf(profile.width, profile.height))
+        assertEquals(320, maxOf(profile.width, profile.height))
         assertEquals(1, profile.keyframeIntervalSeconds)
     }
 
     @Test
-    fun `the sharp end keeps the native size and few frames`() {
+    fun `1080p caps portrait screen at full frame rate`() {
         val profile = CastQuality.profileFor(100, screenWidth, screenHeight)
 
-        assertEquals(30, profile.frameRate)
+        assertEquals(60, profile.frameRate)
         assertEquals(screenWidth, profile.width)
         assertEquals(screenHeight, profile.height)
         assertEquals(1, profile.keyframeIntervalSeconds)
     }
 
     @Test
-    fun `frame rate never rises as the scale moves towards sharp`() {
-        var previous = Int.MAX_VALUE
-        for (quality in 0..100) {
-            val frameRate = CastQuality.profileFor(quality, screenWidth, screenHeight).frameRate
-            assertTrue("frame rate rose at quality $quality", frameRate <= previous)
-            previous = frameRate
-        }
+    fun `four selectable presets use increasing resolution caps`() {
+        assertEquals(listOf("144p", "360p", "720p", "1080p"), CastQualityTier.labels.toList())
+        assertEquals(listOf(144, 360, 720, 1080), CastQualityTier.values.map {
+            minOf(CastQuality.profileFor(it, screenWidth, screenHeight).width,
+                CastQuality.profileFor(it, screenWidth, screenHeight).height)
+        })
     }
 
     @Test
@@ -53,25 +53,24 @@ class CastQualityTest {
 
     @Test
     fun `a screen smaller than the cap is never scaled up`() {
-        val profile = CastQuality.profileFor(0, 720, 1280)
+        val profile = CastQuality.profileFor(100, 720, 1280)
 
         assertEquals(720, profile.width)
         assertEquals(1280, profile.height)
     }
 
     @Test
-    fun `default quality preserves native detail without dropping below live frame rate`() {
+    fun `default quality selects 720p`() {
         val profile = CastQuality.profileFor(50, 1200, 2670)
-        assertEquals(1200, profile.width)
-        assertEquals(2670, profile.height)
-        assertEquals(45, profile.frameRate)
-        assertTrue("motion compression budget too small", profile.bitrate >= 28_000_000)
+        assertEquals(720, profile.width)
+        assertEquals(1602, profile.height)
+        assertEquals(60, profile.frameRate)
     }
 
     @Test
-    fun `smooth motion retains a useful compression budget`() {
+    fun `small preset retains a useful compression budget`() {
         val profile = CastQuality.profileFor(0, screenWidth, screenHeight)
-        assertTrue("1080p motion budget too small", profile.bitrate >= 9_000_000)
+        assertTrue("144p motion budget too small", profile.bitrate >= CastQuality.MIN_BITRATE)
     }
 
     @Test

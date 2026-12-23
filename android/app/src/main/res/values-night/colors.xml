@@ -23,6 +23,7 @@
 
     <color name="text_primary">#FFF5FAFF</color>
     <color name="text_secondary">#FFADC5D8</color>
+    <color name="text_disabled">#FF64798A</color>
     <color name="text_muted">#FFD2E1ED</color>
     <color name="divider">#FF3A617C</color>
 

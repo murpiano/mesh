@@ -1,23 +1,14 @@
 package com.mesh.ui
 
-import android.content.ActivityNotFoundException
-import android.app.AlertDialog
-import android.content.Intent
-import android.content.res.ColorStateList
-import android.provider.Settings
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.ListView
 import android.widget.TextView
-import android.animation.ValueAnimator
-import android.animation.ArgbEvaluator
 import androidx.fragment.app.Fragment
 import com.mesh.R
 
@@ -33,7 +24,6 @@ import com.mesh.R
 class DevicesFragment : Fragment(R.layout.fragment_devices) {
     private var listView: ListView? = null
     private var errorBanner: View? = null
-    private var castDialog: AlertDialog? = null
     private var systemVideoRoutes: SystemVideoRoutes? = null
     private lateinit var adapter: DeviceRowAdapter
 
@@ -56,7 +46,6 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
         view.findViewById<View>(R.id.settingsButton).setOnClickListener { mainActivity.openSettingsPage() }
         view.findViewById<View>(R.id.googleCastRefresh).setOnClickListener { mainActivity.googleCast?.controller?.retry() }
         view.findViewById<View>(R.id.googleCastDiscovery).visibility = View.GONE
-        view.findViewById<View>(R.id.systemCastButton).visibility = View.GONE
 
         // Size the status column to its own heading, leaving space for long device names.
         val statusHeaderColumn = view.findViewById<TextView>(R.id.statusHeaderColumn)
@@ -86,15 +75,6 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
     }
 
     override fun onDestroyView() {
-        listView?.let { list ->
-            for (index in 0 until list.childCount) {
-                val icon = list.getChildAt(index).findViewById<ImageView>(R.id.deviceCastButton)
-                (icon.getTag(R.id.deviceCastButton) as? ValueAnimator)?.cancel()
-                icon.setTag(R.id.deviceCastButton, null)
-            }
-        }
-        castDialog?.dismiss()
-        castDialog = null
         systemVideoRoutes?.stop()
         systemVideoRoutes = null
         super.onDestroyView()
@@ -105,75 +85,9 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
         errorBanner = null
     }
 
-    private fun showCastOptions() {
-        castDialog?.dismiss()
-        castDialog = AlertDialog.Builder(requireContext(), R.style.DarkAlertDialog)
-            .setTitle(R.string.system_cast)
-            .setItems(arrayOf(getString(R.string.cast_miracast), getString(R.string.cast_google))) { _, choice ->
-                if (choice == 0) showMiracastHelp()
-                else view?.findViewById<androidx.mediarouter.app.MediaRouteButton>(R.id.googleCastButton)?.performClick()
-            }
-            .setNegativeButton(R.string.cast_cancel, null)
-            .show().also(::styleCastActions)
-    }
-
-    private fun showDeviceCastOptions(row: DeviceRow) {
-        castDialog?.dismiss()
-        val labels = arrayOf("Mesh screen", getString(R.string.cast_google), getString(R.string.cast_miracast))
-        val enabled = booleanArrayOf(row.supportsCast && row.isConnectedNow,
-            row.googleCastRouteId != null, row.systemCastRouteId != null)
-        val adapter = object : ArrayAdapter<String>(requireContext(), android.R.layout.simple_list_item_1, labels) {
-            override fun isEnabled(position: Int) = enabled[position]
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
-                super.getView(position, convertView, parent).also {
-                    it.alpha = if (enabled[position]) 1f else 0.4f
-                }
-        }
-        castDialog = AlertDialog.Builder(requireContext(), R.style.DarkAlertDialog)
-            .setTitle(row.name)
-            .setAdapter(adapter) { _, choice ->
-                when (choice) {
-                    0 -> if (enabled[0]) mainActivity.startCast(row.uuid)
-                    1 -> row.googleCastRouteId?.let { mainActivity.googleCast?.open(it) }
-                    2 -> row.systemCastRouteId?.let { route ->
-                        try { systemVideoRoutes?.select(route) }
-                        catch (_: Exception) { showCastUnavailable() }
-                    }
-                }
-            }
-            .setNegativeButton(R.string.cast_cancel, null)
-            .show().also(::styleCastActions)
-    }
-
-    private fun showMiracastHelp() {
-        castDialog?.dismiss()
-        castDialog = AlertDialog.Builder(requireContext(), R.style.DarkAlertDialog)
-            .setTitle(R.string.cast_miracast)
-            .setMessage(R.string.cast_miracast_help)
-            .setPositiveButton(R.string.cast_open_settings) { _, _ ->
-                try {
-                    startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
-                } catch (_: ActivityNotFoundException) {
-                    showCastUnavailable()
-                } catch (_: SecurityException) {
-                    showCastUnavailable()
-                }
-            }
-            .setNegativeButton(R.string.cast_cancel, null)
-            .show().also(::styleCastActions)
-    }
-
-    private fun showCastUnavailable() {
-        castDialog = AlertDialog.Builder(requireContext(), R.style.DarkAlertDialog)
-            .setTitle(R.string.cast_miracast)
-            .setMessage(R.string.system_cast_unavailable)
-            .setNegativeButton(R.string.cast_cancel, null)
-            .show().also(::styleCastActions)
-    }
-
-    private fun styleCastActions(dialog: AlertDialog) {
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(dialog.context.getColor(DarkPopup.colorFor("Open")))
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(dialog.context.getColor(DarkPopup.colorFor("Cancel")))
+    override fun onResume() {
+        super.onResume()
+        if (::adapter.isInitialized) renderDeviceList()
     }
 
     fun renderDeviceList() {
@@ -238,8 +152,17 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
 
             view.findViewById<TextView>(R.id.nameText).text = row.name
             view.findViewById<TextView>(R.id.deviceProtocol).apply {
-                visibility = if (row.isGoogleCastOnly || row.isSystemCastOnly) View.VISIBLE else View.GONE
-                text = if (row.isSystemCastOnly) "Wireless display" else "Google Cast"
+                alpha = 1f
+                val active = mainActivity.outgoingCast()?.takeIf {
+                    it.target == row.uuid || it.target.equals(row.name, ignoreCase = true)
+                }
+                val sharing = mainActivity.isPeerSharing(row.uuid)
+                visibility = if (active == null && !sharing) View.GONE else View.VISIBLE
+                text = if (sharing) "Sharing screen (Mesh)"
+                    else active?.let { if (it.kind == "mesh") "Receiving screen (Mesh)" else it.technology } ?: ""
+                setTextColor(context.getColor(R.color.status_online))
+                contentDescription = if (sharing) "Receiving from ${row.name} via Mesh"
+                    else active?.let { "Casting to ${row.name} via ${it.technology}" }
             }
             val stateText = view.findViewById<TextView>(R.id.stateText)
             val localizedState = when (row.stateLabel) {
@@ -258,28 +181,6 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
             if (columnWidthPx > 0) {
                 val column = view.findViewById<FrameLayout>(R.id.statusColumn)
                 column.layoutParams = column.layoutParams.apply { width = columnWidthPx }
-            }
-            view.findViewById<ImageView>(R.id.deviceCastButton).apply {
-                (getTag(R.id.deviceCastButton) as? ValueAnimator)?.cancel()
-                setTag(R.id.deviceCastButton, null)
-                val minimized = mainActivity.isReceivingMinimized(row.uuid)
-                visibility = if (row.hasCastOption || minimized) View.VISIBLE else View.GONE
-                contentDescription = if (minimized) "${row.name} is casting. Tap the device to watch."
-                    else "Casting available on ${row.name}"
-                val neutral = context.getColor(R.color.text_secondary)
-                if (minimized && ValueAnimator.areAnimatorsEnabled()) {
-                    val amber = 0xFFFFD65A.toInt()
-                    imageTintList = ColorStateList.valueOf(amber)
-                    ValueAnimator.ofObject(ArgbEvaluator(), amber, neutral).apply {
-                        duration = 1400
-                        repeatMode = ValueAnimator.REVERSE
-                        repeatCount = ValueAnimator.INFINITE
-                        addUpdateListener { imageTintList = ColorStateList.valueOf(it.animatedValue as Int) }
-                        start()
-                        setTag(R.id.deviceCastButton, this)
-                    }
-                } else imageTintList = ColorStateList.valueOf(
-                    if (minimized) 0xFFFFD65A.toInt() else neutral)
             }
             stateText.setOnClickListener {
                 val inactive = if (row.isPaired) mainActivity.getString(R.string.trusted)
@@ -307,8 +208,7 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
             view.isActivated = row.uuid == selectedUuid
             view.isFocusable = true
             view.setOnClickListener {
-                if (row.isPaired || row.hasCastOption)
-                    mainActivity.openDevicePage(row.uuid, row.name, row.googleCastRouteId, row.systemCastRouteId)
+                mainActivity.openDevicePage(row.uuid, row.name, row.googleCastRouteId, row.systemCastRouteId)
             }
 
             // Long-press highlights this row and opens its popup, centered on screen (see

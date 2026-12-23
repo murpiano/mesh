@@ -40,7 +40,7 @@ The Android folder is in shared storage; the Windows folder is in Documents. Whi
 
 ### Screen casting
 
-The apps can cast a screen between paired devices after the required system confirmation. TV options use the routes available on the phone and TV; availability depends on the devices and network.
+The apps can cast a screen between paired devices after the required system confirmation. TV options use the routes available on the sender and TV; availability depends on the devices and network. Casting the Windows screen to a Google Cast TV also requires FFmpeg installed on the PC or `ffmpeg.exe` beside Mesh; it is not included in the download.
 
 ## Install
 
@@ -53,10 +53,10 @@ Choose the file for your device. Each file installs or runs without internet acc
 | Device | File |
 |---|---|
 | Windows 10/11, x64 – installer | [Mesh-windows-x64-setup.exe](https://github.com/murpiano/mesh/releases/latest/download/Mesh-windows-x64-setup.exe) |
-| Windows 10/11, x64 – portable | [Mesh-windows-x64.exe](https://github.com/murpiano/mesh/releases/latest/download/Mesh-windows-x64.exe) |
+| Windows 10/11, x64 – portable ZIP | [Mesh-windows-x64.zip](https://github.com/murpiano/mesh/releases/latest/download/Mesh-windows-x64.zip) |
 | Android 8.0 or newer | [Mesh-android.apk](https://github.com/murpiano/mesh/releases/latest/download/Mesh-android.apk) |
 
-Run the Windows installer to add Mesh to the Start menu and Installed apps. The optional portable executable runs without installation. Install the APK on the phone. Windows may show a SmartScreen warning because the executable is unsigned. The Windows app can be set to launch at startup in Settings. Install a newer release over the existing app. A debug build is a separate Mesh Dev app with separate pairings.
+Run the Windows installer to add Mesh to the Start menu and Installed apps. Extract the optional portable ZIP and run its executable without installation. Install the APK on the phone. Windows may show a SmartScreen warning because the executable is unsigned. The Windows app can be set to launch at startup in Settings. Install a newer release over the existing app. A debug build is a separate Mesh Dev app with separate pairings.
 
 To remove Mesh, uninstall it from Windows Installed apps, or delete the portable executable, and uninstall the Android app. Windows settings and pairings remain in `%AppData%\Mesh`; the phone's `mesh-[device name]` folder remains in shared storage. Remove any pinned network drive from Mesh or File Explorer when no longer needed.
 
@@ -125,7 +125,7 @@ The protocol has matching Android and Windows implementations.
 
 - One paired device can be connected at a time.
 - The network drive is usable while the phone and PC are connected; outside the reachable network, File Explorer reports a connection error.
-- TV casting depends on routes supported by the phone, TV, and current network. Mesh on Windows receives casts from the phone; it does not cast the PC screen to a TV.
+- TV casting depends on routes supported by the sender, TV, and current network. Windows-to-TV Google Cast support is experimental and needs external FFmpeg; other TV routes may not support screen mirroring.
 - No iOS or macOS app.
 
 ---

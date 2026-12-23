@@ -4,70 +4,168 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="mesh-preview-commit" content="__COMMIT__">
-  <title>Mesh – desktop settings preview</title>
-  <style>
-    :root { font: 14px/1.45 "Segoe UI", Arial, sans-serif; color-scheme: dark; --page:#0c1f33; --window:#193754; --panel:#203f5e; --field:#1e3d5a; --text:#f4f7fb; --muted:#a9c5d8; --line:#36566f; --active:#3e6988; --accent:#55d49b; --caption:#dce7ee; }
-    :root[data-theme="light"] { color-scheme: light; --page:#e8dfd1; --window:#f2ecdf; --panel:#ebe1d1; --field:#e5d8c6; --text:#12263a; --muted:#647382; --line:#b7a88f; --active:#c9e5e8; --accent:#22815d; --caption:#314559; }
-    * { box-sizing:border-box; }
-    body { margin:0; min-height:100vh; display:grid; place-items:center; background:radial-gradient(circle at 50% 20%, #446179 0, var(--page) 55%); color:var(--text); padding:22px; }
-    .preview { width:min(420px,100%); }
-    .caption { margin:0 0 10px; text-align:center; color:var(--caption); font-size:12px; letter-spacing:.06em; text-transform:uppercase; }
-    .window { background:var(--window); border:1px solid var(--line); border-radius:14px; box-shadow:0 28px 65px #0007,0 8px 20px #0003; overflow:hidden; }
-    .titlebar { display:flex; align-items:center; height:32px; padding:0 12px; gap:9px; background:#142c45; color:#fff; font-size:12px; }
-    .logo { background:#1262c0; color:white; width:16px; height:16px; border-radius:4px; display:grid; place-items:center; font-weight:800; }
-    .controls { margin-left:auto; letter-spacing:12px; white-space:nowrap; }
-    .head { padding:17px 22px 15px; font-size:24px; font-weight:700; }
-    .content { padding:0 20px 20px; }
-    .row { border-top:1px solid var(--line); padding:15px 0; }
-    label,.label { display:block; font-size:12px; font-weight:600; margin-bottom:9px; }
-    input { width:100%; min-height:38px; border:1px solid transparent; border-radius:10px; padding:7px 12px; color:var(--text); background:var(--field); font:inherit; outline:none; }
-    input:focus-visible { border-color:var(--accent); }
-    button { font:inherit; color:var(--text); background:transparent; border:1px solid var(--line); border-radius:8px; min-height:32px; padding:5px 11px; cursor:pointer; transition:background .15s,transform .15s,border-color .15s; }
-    button:hover:not(:disabled) { background:var(--active); transform:translateY(-1px); }
-    button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-    button:disabled { opacity:.4; cursor:default; }
-    button[aria-pressed="true"] { background:var(--active); border-color:var(--active); font-weight:600; }
-    .save { margin-top:10px; }
-    .choices { display:flex; justify-content:space-between; gap:12px; }
-    .choices .group:last-child { text-align:right; }
-    .group button + button { margin-left:4px; }
-    .muted { color:var(--muted); font-size:13px; }
-    .startup { display:flex; align-items:center; gap:9px; font-size:13px; margin:0; cursor:pointer; }
-    .startup input { width:16px; min-height:16px; height:16px; margin:0; padding:0; accent-color:var(--accent); cursor:pointer; }
-    .footer { display:flex; justify-content:space-between; align-items:center; gap:10px; border-top:1px solid var(--line); padding-top:13px; }
-    .badge { width:200px; height:51px; flex:none; overflow:hidden; }
-    .badge .scale { transform:scale(.75); transform-origin:top left; width:260px; height:68px; }
-    .note { color:var(--caption); text-align:center; font-size:12px; margin:11px 0 0; }
-    @media(max-width:370px) { .content{padding:0 14px 14px}.footer{gap:4px}.badge{width:195px} }
-  </style>
+  <title>Mesh – desktop preview</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <path d="M19.14,12.94c0.04,-0.3 0.06,-0.61 0.06,-0.94c0,-0.32 -0.02,-0.64 -0.07,-0.94l2.03,-1.58c0.18,-0.14 0.23,-0.41 0.12,-0.61l-1.92,-3.32c-0.12,-0.22 -0.37,-0.29 -0.59,-0.22l-2.39,0.96c-0.5,-0.38 -1.03,-0.7 -1.62,-0.94L14.4,2.81c-0.04,-0.24 -0.24,-0.41 -0.48,-0.41h-3.84c-0.24,0 -0.43,0.17 -0.47,0.41L9.25,5.35C8.66,5.59 8.12,5.92 7.63,6.29L5.24,5.33c-0.22,-0.08 -0.47,0 -0.59,0.22L2.74,8.87C2.62,9.08 2.66,9.34 2.86,9.48l2.03,1.58C4.84,11.36 4.8,11.69 4.8,12s0.02,0.64 0.07,0.94l-2.03,1.58c-0.18,0.14 -0.23,0.41 -0.12,0.61l1.92,3.32c0.12,0.22 0.37,0.29 0.59,0.22l2.39,-0.96c0.5,0.38 1.03,0.7 1.62,0.94l0.36,2.54c0.05,0.24 0.24,0.41 0.48,0.41h3.84c0.24,0 0.44,-0.17 0.47,-0.41l0.36,-2.54c0.59,-0.24 1.13,-0.56 1.62,-0.94l2.39,0.96c0.22,0.08 0.47,0 0.59,-0.22l1.92,-3.32c0.12,-0.22 0.07,-0.47 -0.12,-0.61L19.14,12.94zM12,15.6c-1.98,0 -3.6,-1.62 -3.6,-3.6s1.62,-3.6 3.6,-3.6s3.6,1.62 3.6,3.6S13.98,15.6 12,15.6z"/>
+    </symbol>
+    <symbol id="i-cast" viewBox="0 0 24 24">
+      <path d="M21,3 H3 C1.9,3 1,3.9 1,5 V8 H3 V5 H21 V19 H14 V21 H21 C22.1,21 23,20.1 23,19 V5 C23,3.9 22.1,3 21,3 Z M1,18 V21 H4 C4,19.34 2.66,18 1,18 Z M1,14 V16 C3.76,16 6,18.24 6,21 H8 C8,17.13 4.87,14 1,14 Z M1,10 V12 C5.97,12 10,16.03 10,21 H12 C12,14.92 7.08,10 1,10 Z"/>
+    </symbol>
+  </svg>
+
   <main class="preview">
-    <p class="caption">Desktop settings preview</p>
-    <section class="window" aria-label="Mesh desktop settings">
-      <div class="titlebar"><span class="logo">M</span>Mesh Dev<span class="controls" aria-hidden="true">− □ ×</span></div>
-      <div class="head" data-i18n="settings">Settings</div>
-      <div class="content">
-        <div class="row"><label for="device-name" data-i18n="device">Device name</label><input id="device-name" value="PC" maxlength="32"><button class="save" id="save" disabled data-i18n="save">Save</button></div>
-        <div class="row choices"><div class="group"><div class="label" data-i18n="language">Language</div><button id="ru" aria-pressed="false">RU</button><button id="en" aria-pressed="true">ENG</button></div><div class="group"><div class="label" data-i18n="theme">Theme</div><button id="dark" aria-pressed="true">Dark</button><button id="light" aria-pressed="false">Light</button></div></div>
-        <div class="row"><div class="label" data-i18n="system">System</div><label class="startup"><input id="startup" type="checkbox"><span data-i18n="startup">Launch at startup</span></label></div>
-        <div class="row"><div class="label" data-i18n="blacklist">Blacklist</div><div class="muted" data-i18n="none">No blocked devices.</div></div>
-        <div class="footer"><div class="badge" id="authorship" aria-label="Authored by murpiano"></div><button id="close" data-i18n="close">Close</button></div>
+    <p class="caption" data-i18n="caption">Desktop preview</p>
+
+    <section class="window" aria-label="Mesh desktop preview">
+      <div class="titlebar" aria-hidden="true">
+        <span class="logo">M</span><span>Mesh Dev</span>
+        <span class="win-controls"><span>─</span><span>□</span><span>✕</span></span>
+      </div>
+
+      <div class="app" id="app">
+        <!-- Devices page -->
+        <section class="page" id="devices-page" aria-label="Devices">
+          <header class="app-header">
+            <div class="header-grid">
+              <button class="text-btn title-btn" id="home-title" type="button">Mesh</button>
+              <button class="text-btn gear-btn" id="gear-devices" type="button" aria-label="Settings">
+                <svg aria-hidden="true"><use href="#i-gear"></use></svg>
+              </button>
+            </div>
+          </header>
+          <div class="devices-wrap">
+            <div class="devices-card">
+              <h2 class="devices-heading" data-i18n="devices">Devices</h2>
+              <div class="devices-columns">
+                <span data-i18n="status">Status</span>
+                <span class="col-name" data-i18n="name">Name</span>
+                <span></span>
+                <span class="col-state" data-i18n="state">State</span>
+              </div>
+              <div class="devices-divider"></div>
+              <div class="device-list" id="device-list" role="list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- A paired device's page -->
+        <section class="page" id="device-page" hidden>
+          <header class="app-header device-header">
+            <div class="device-title-row">
+              <button class="text-btn title-btn" id="device-home" type="button">Mesh</button>
+              <span class="device-name" id="device-name"></span>
+              <button class="text-btn gear-btn" id="gear-device" type="button" aria-label="Settings">
+                <svg aria-hidden="true"><use href="#i-gear"></use></svg>
+              </button>
+            </div>
+            <div class="conn-label" id="conn-label"></div>
+          </header>
+          <div class="conn-stripe" id="conn-stripe"></div>
+          <nav class="tabs" role="tablist" aria-label="Device sections">
+            <button class="tab" role="tab" type="button" data-tab="chat" id="tab-chat">chat</button>
+            <button class="tab" role="tab" type="button" data-tab="shared" id="tab-shared">shared</button>
+            <button class="tab" role="tab" type="button" data-tab="cast" id="tab-cast">cast</button>
+          </nav>
+          <div class="tab-divider"></div>
+
+          <!-- Chat -->
+          <div class="section chat-section" id="chat-section" role="tabpanel" aria-labelledby="tab-chat">
+            <div class="chat-messages" id="chat-messages" role="log" aria-live="polite" aria-relevant="additions text"></div>
+            <div class="not-connected" id="not-connected" hidden></div>
+            <div class="clipboard-bar">
+              <button class="text-btn clipboard-btn" id="get-clipboard" type="button">Get clipboard</button>
+              <span class="clipboard-status" id="clipboard-status" aria-live="polite"></span>
+            </div>
+            <div class="chat-composer">
+              <textarea id="chat-input" rows="1" maxlength="4000" spellcheck="false" aria-label="Message"></textarea>
+              <button class="text-btn send-btn" id="send-btn" type="button">Send</button>
+            </div>
+          </div>
+
+          <!-- Shared folder -->
+          <div class="section" id="shared-section" role="tabpanel" aria-labelledby="tab-shared" hidden>
+            <div class="shared-header">
+              <span class="local-folder-name" id="local-folder-name"></span>
+              <button class="share-toggle" id="share-toggle" type="button" aria-pressed="false">
+                <span id="share-label">Share</span>
+                <span class="switch" aria-hidden="true"><span class="knob"></span></span>
+              </button>
+            </div>
+            <div class="shared-columns">
+              <span class="shared-name-col" id="shared-name-heading">Name</span>
+              <span class="shared-modified-col" id="shared-modified-heading">Modified</span>
+              <span></span>
+            </div>
+            <div class="file-scroll">
+              <div class="file-empty" id="file-empty" hidden></div>
+              <div class="file-list" id="file-list"></div>
+            </div>
+          </div>
+
+          <!-- Casting -->
+          <div class="section cast-section" id="cast-section" role="tabpanel" aria-labelledby="tab-cast" hidden>
+            <div class="cast-body" id="cast-body"></div>
+          </div>
+        </section>
+
+        <!-- Settings overlay -->
+        <div class="settings-overlay" id="settings-overlay" hidden>
+          <div class="settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-heading">
+            <div class="settings-heading-row">
+              <h2 class="settings-heading" id="settings-heading" data-i18n="settings">Settings</h2>
+              <button class="text-btn settings-x" id="settings-x" type="button" aria-label="Close">×</button>
+            </div>
+            <label class="field-label" for="settings-device-name" data-i18n="deviceName">Device name</label>
+            <input class="settings-input" id="settings-device-name" type="text" maxlength="64" autocomplete="off" spellcheck="false">
+            <button class="choice-btn" id="save-device-name" type="button" disabled>Save</button>
+            <p class="name-message" id="device-name-error" aria-live="polite"></p>
+            <div class="settings-divider"></div>
+            <div class="choice-row">
+              <div class="choice-group">
+                <span class="field-label" data-i18n="language">Language</span>
+                <div class="choice-buttons">
+                  <button class="choice-btn" id="lang-ru" type="button" aria-pressed="false">RU</button>
+                  <button class="choice-btn" id="lang-en" type="button" aria-pressed="true">ENG</button>
+                </div>
+              </div>
+              <div class="choice-group theme-group">
+                <span class="field-label" data-i18n="theme">Theme</span>
+                <div class="choice-buttons">
+                  <button class="choice-btn" id="theme-dark" type="button" aria-pressed="true" data-i18n="dark">Dark</button>
+                  <button class="choice-btn" id="theme-light" type="button" aria-pressed="false" data-i18n="light">Light</button>
+                </div>
+              </div>
+            </div>
+            <div class="settings-divider tight"></div>
+            <span class="field-label" data-i18n="system">System</span>
+            <label class="check-row">
+              <input type="checkbox" id="startup">
+              <span data-i18n="startup">Launch at startup</span>
+            </label>
+            <div class="settings-divider tight"></div>
+            <span class="field-label" data-i18n="blacklist">Blacklist</span>
+            <div class="blocked-list" id="blocked-list"></div>
+            <div class="settings-divider footer-divider"></div>
+            <div class="settings-footer">
+              <div class="badge" id="authorship" aria-label="Authored by murpiano"></div>
+              <button class="choice-btn" id="settings-close" type="button" data-i18n="close">Close</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+        <div class="popup-layer" id="popup-layer"></div>
+        <div class="dialog-layer" id="dialog-layer"></div>
       </div>
     </section>
-    <p class="note">Interactive design preview – device features require the installed apps.<br><button id="open" hidden>Open settings</button></p>
+
+    <p class="note"><span data-i18n="note"></span><br><span data-i18n="note2"></span></p>
   </main>
-  <script>
-    fetch('signature-pointer.html').then(response=>response.text()).then(html=>{const documentFragment=new DOMParser().parseFromString(html,'text/html');const style=document.createElement('style');style.textContent=documentFragment.querySelectorAll('style')[1].textContent;document.head.append(style);$('authorship').innerHTML=documentFragment.querySelector('.scale').outerHTML;const script=document.createElement('script');script.textContent=documentFragment.querySelector('script').textContent;document.body.append(script)});
-    const translations={en:{settings:'Settings',device:'Device name',save:'Save',language:'Language',theme:'Theme',system:'System',startup:'Launch at startup',blacklist:'Blacklist',none:'No blocked devices.',close:'Close'},ru:{settings:'Настройки',device:'Имя устройства',save:'Сохранить',language:'Язык',theme:'Тема',system:'Система',startup:'Запускать вместе с Windows',blacklist:'Чёрный список',none:'Нет заблокированных устройств.',close:'Закрыть'}};
-    const $=id=>document.getElementById(id);
-    let savedName='PC';
-    $('device-name').addEventListener('input',()=>{$('save').disabled=$('device-name').value.trim()===savedName||!$('device-name').value.trim()});
-    $('save').addEventListener('click',()=>{savedName=$('device-name').value.trim();$('save').disabled=true});
-    for(const theme of ['dark','light']) $(theme).addEventListener('click',()=>{document.documentElement.dataset.theme=theme;for(const choice of ['dark','light']) $(choice).setAttribute('aria-pressed',String(choice===theme))});
-    for(const language of ['ru','en']) $(language).addEventListener('click',()=>{document.documentElement.lang=language;for(const choice of ['ru','en']) $(choice).setAttribute('aria-pressed',String(choice===language));for(const item of document.querySelectorAll('[data-i18n]')) item.textContent=translations[language][item.dataset.i18n]});
-    $('close').addEventListener('click',()=>{document.querySelector('.window').hidden=true;$('open').hidden=false});
-    $('open').addEventListener('click',()=>{document.querySelector('.window').hidden=false;$('open').hidden=true});
-  </script>
+
+  <script src="app.js"></script>
 </body>
 </html>

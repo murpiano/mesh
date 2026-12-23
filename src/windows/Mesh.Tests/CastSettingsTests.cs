@@ -5,6 +5,25 @@ namespace Mesh.Tests;
 
 public class CastSettingsTests
 {
+    [Theory]
+    [InlineData(0, 144)]
+    [InlineData(25, 360)]
+    [InlineData(50, 720)]
+    [InlineData(100, 1080)]
+    public void QualityPresets_CapShortScreenSide(int quality, int expected)
+    {
+        var (width, height) = CastQualityTier.Fit(1200, 2670, quality);
+        Assert.Equal(expected, width);
+        Assert.True(height > width);
+        Assert.Equal(0, height % 2);
+    }
+
+    [Fact]
+    public void QualityPresets_DoNotUpscaleSmallerScreens()
+    {
+        Assert.Equal((720, 1280), CastQualityTier.Fit(720, 1280, 100));
+    }
+
     private static CastSettings Sample() => new(
         Quality: 73,
         Audio: true,
@@ -30,6 +49,58 @@ public class CastSettingsTests
         Assert.True(received.Settings.Audio);
         Assert.Equal(sent.Placement, received.Settings.Placement);
         Assert.Equal(sent.Monitors, received.Settings.Monitors);
+    }
+
+    [Theory]
+    [InlineData(CastWindowSize.Half, 960, 1080)]
+    [InlineData(CastWindowSize.Quarter, 960, 540)]
+    public async Task ReceiverRelativeWindowSize_RoundTripsAndUsesReceiverScreen(
+        int preset, int expectedWidth, int expectedHeight)
+    {
+        var sent = Sample() with { Placement = CastWindowSize.Window(Sample().Placement, preset) };
+        using var stream = new MemoryStream();
+        await MeshMessage.WriteAsync(stream, new CastSettingsMessage("cast-1", sent));
+        stream.Position = 0;
+
+        var received = Assert.IsType<CastSettingsMessage>(await MeshMessage.ReadAsync(stream));
+        Assert.Equal(sent.Placement, received.Settings.Placement);
+        Assert.Equal((expectedWidth, expectedHeight),
+            CastWindowSize.Resolve(received.Settings.Placement, 1920, 1080, 960, 540));
+    }
+
+    [Fact]
+    public async Task InAppPlacement_RoundTripsWithoutChangingTheWireMode()
+    {
+        var sent = Sample() with { Placement = CastWindowSize.Window(Sample().Placement, CastWindowSize.InApp) };
+        using var stream = new MemoryStream();
+        await MeshMessage.WriteAsync(stream, new CastSettingsMessage("cast-1", sent));
+        stream.Position = 0;
+        var received = Assert.IsType<CastSettingsMessage>(await MeshMessage.ReadAsync(stream));
+        Assert.Equal(CastPlacementMode.Window, received.Settings.Placement.Mode);
+        Assert.Equal(CastWindowSize.InApp, received.Settings.Placement.Width);
+        Assert.Equal(sent.Placement, received.Settings.Placement);
+    }
+
+    [Fact]
+    public void NormalWindow_FillsScreenAndResetsMovedPositionAcrossPresets()
+    {
+        var moved = Sample().Placement with { X = 120, Y = 80 };
+        Assert.Equal((1920, 1080), CastWindowSize.Resolve(
+            CastWindowSize.Window(moved, 0), 1920, 1080, 960, 540));
+        var quarter = CastWindowSize.Window(moved, CastWindowSize.Quarter);
+        Assert.Equal((0, 0), (quarter.X, quarter.Y));
+        Assert.Equal((960, 540), CastWindowSize.Resolve(quarter, 1920, 1080, 960, 540));
+    }
+
+    [Fact]
+    public void WindowPresets_OpenAtChosenMonitorOrigin()
+    {
+        var previous = Sample().Placement with { MonitorId = "monitor-2", X = 120, Y = 80 };
+        Assert.Equal((1920, 0), CastWindowSize.Position(previous, 1920, 0, 1920, 1080, 960, 540));
+        var moved = previous with { X = 2100, Y = 100 };
+        Assert.Equal((1920, 0), CastWindowSize.Position(moved, 1920, 0, 1920, 1080, 960, 540));
+        Assert.Equal((1920, 0), CastWindowSize.Position(moved with { X = 3800, Y = 1000 },
+            1920, 0, 1920, 1080, 960, 540));
     }
 
     [Theory]

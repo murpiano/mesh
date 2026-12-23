@@ -1,6 +1,7 @@
 package com.mesh.ui
 
 import android.graphics.Color
+import android.graphics.Rect
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
@@ -113,7 +114,21 @@ object DarkPopup {
             }
         }
 
-        if (belowAnchor) popup.showAsDropDown(anchor, anchor.width - itemWidth, 0)
+        if (belowAnchor) {
+            // A status in the last visible row needs its actions above the anchor when there
+            // is not enough room below. Measure the actual popup, not a fixed row count.
+            container.measure(
+                View.MeasureSpec.makeMeasureSpec(itemWidth, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            val visible = Rect().also(anchor::getWindowVisibleDisplayFrame)
+            val position = IntArray(2).also(anchor::getLocationOnScreen)
+            val below = visible.bottom - position[1] - anchor.height
+            val above = position[1] - visible.top
+            val yOffset = if (below < container.measuredHeight && above > below)
+                -anchor.height - container.measuredHeight else 0
+            popup.showAsDropDown(anchor, anchor.width - itemWidth, yOffset)
+        }
         else popup.showAtLocation(anchor.rootView, Gravity.CENTER, 0, 0)
     }
 

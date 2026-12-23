@@ -32,9 +32,7 @@ data class CastMonitor(
     val isPrimary: Boolean
 )
 
-/** Where the window sits. [x]/[y]/[width]/[height] only mean anything in
- * [CastPlacementMode.WINDOW]; the other modes carry the last known rectangle so going back to a
- * window restores it. */
+/** Where the receiver opens the window. Presets reset the rectangle; manual movement stays local. */
 data class CastPlacement(
     val mode: CastPlacementMode,
     val monitorId: String,
@@ -43,6 +41,24 @@ data class CastPlacement(
     val width: Int,
     val height: Int
 )
+
+/** Receiver-relative sizes encoded in the existing signed window dimensions. Older receivers
+ * fall back to their ordinary window without rejecting the cast. Keep in sync with C# core. */
+object CastWindowSize {
+    const val HALF = -1
+    const val QUARTER = -2
+    const val IN_APP = -3
+
+    fun resolve(placement: CastPlacement, screenWidth: Int, screenHeight: Int,
+        defaultWidth: Int, defaultHeight: Int): Pair<Int, Int> {
+        if (placement.width == HALF && placement.height == HALF)
+            return screenWidth / 2 to screenHeight
+        if (placement.width == QUARTER && placement.height == QUARTER)
+            return screenWidth / 2 to screenHeight / 2
+        return (if (placement.width > 0) placement.width else screenWidth) to
+            (if (placement.height > 0) placement.height else screenHeight)
+    }
+}
 
 /**
  * Everything about a running cast that either device can change: how the picture is encoded,
@@ -59,8 +75,8 @@ data class CastSettings(
     val monitors: List<CastMonitor>
 ) {
     companion object {
-        /** 0 is the smooth end (high frame rate, scaled down), 100 the sharp end (native
-         * resolution, few frames). Clamped on read so a peer can never push it out of range. */
+        /** Four resolution presets use 0, 25, 50 and 100. Legacy values are mapped to the
+         * nearest preset by the encoder. Clamped on read for wire compatibility. */
         const val MIN_QUALITY = 0
         const val MAX_QUALITY = 100
 

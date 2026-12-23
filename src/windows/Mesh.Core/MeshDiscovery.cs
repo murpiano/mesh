@@ -40,6 +40,8 @@ public class MeshDiscovery : IDisposable
 {
     private const string ServiceType = "_meshlink._tcp";
     private const string InstanceSuffix = "._meshlink._tcp.local";
+    private const string GoogleCastServiceType = "_googlecast._tcp";
+    private const string GoogleCastSuffix = "._googlecast._tcp.local";
 
     /// <summary>The TXT key that says this build understands the cast messages.</summary>
     private const string CastTxtKey = "cast";
@@ -53,6 +55,8 @@ public class MeshDiscovery : IDisposable
 
     private Action<DiscoveredDevice>? _onFound;
     private Action<string>? _onLost;
+    private Action<DiscoveredDevice>? _onCastFound;
+    private Action<string>? _onCastLost;
 
     // Resolution state, keyed by lower-cased DNS names.
     private readonly Dictionary<string, SRVRecord> _srv = new();
@@ -156,14 +160,35 @@ public class MeshDiscovery : IDisposable
         }
     }
 
+    /// <summary>Browse Cast receivers on the same mDNS socket as Mesh peers.</summary>
+    public void StartCastBrowsing(Action<DiscoveredDevice> onFound, Action<string>? onLost = null,
+        Action<Exception>? onError = null)
+    {
+        _onCastFound = onFound;
+        _onCastLost = onLost;
+        try
+        {
+            EnsureCreated();
+            EnsureStarted();
+            _discovery!.QueryServiceInstances(GoogleCastServiceType);
+        }
+        catch (Exception ex)
+        {
+            var wrapped = ex as MeshDiscoveryException ?? new MeshDiscoveryException("Google Cast browse failed.", ex);
+            if (onError == null) throw wrapped;
+            onError(wrapped);
+        }
+    }
+
     private static string Key(DomainName name) => name.ToString().TrimEnd('.').ToLowerInvariant();
 
     private static bool IsMeshInstance(string key) => key.EndsWith(InstanceSuffix, StringComparison.Ordinal);
+    private static bool IsCastInstance(string key) => key.EndsWith(GoogleCastSuffix, StringComparison.Ordinal);
 
     private void OnInstanceDiscovered(object? sender, ServiceInstanceDiscoveryEventArgs e)
     {
         var key = Key(e.ServiceInstanceName);
-        if (!IsMeshInstance(key)) return;
+        if (!IsMeshInstance(key) && !IsCastInstance(key)) return;
         bool needSrv, needTxt;
         lock (_lock)
         {
@@ -179,7 +204,7 @@ public class MeshDiscovery : IDisposable
     private void OnInstanceShutdown(object? sender, ServiceInstanceShutdownEventArgs e)
     {
         var key = Key(e.ServiceInstanceName);
-        if (!IsMeshInstance(key)) return;
+        if (!IsMeshInstance(key) && !IsCastInstance(key)) return;
         string? uuid = null;
         lock (_lock)
         {
@@ -188,13 +213,18 @@ public class MeshDiscovery : IDisposable
             _txt.Remove(key);
             _emitted.Remove(key);
         }
-        if (uuid != null) _onLost?.Invoke(uuid);
+        if (uuid != null)
+        {
+            if (IsCastInstance(key)) _onCastLost?.Invoke("google-cast:" + uuid);
+            else _onLost?.Invoke(uuid);
+        }
     }
 
     private void OnAnswerReceived(object? sender, MessageEventArgs e)
     {
         var records = e.Message.Answers.Concat(e.Message.AdditionalRecords).ToList();
         var toEmit = new List<DiscoveredDevice>();
+        var castToEmit = new List<DiscoveredDevice>();
         var hostsToQuery = new List<DomainName>();
         lock (_lock)
         {
@@ -204,13 +234,13 @@ public class MeshDiscovery : IDisposable
             foreach (var srv in records.OfType<SRVRecord>())
             {
                 var key = Key(srv.Name);
-                if (IsMeshInstance(key) && srv.TTL > TimeSpan.Zero) _srv[key] = srv;
+                if ((IsMeshInstance(key) || IsCastInstance(key)) && srv.TTL > TimeSpan.Zero) _srv[key] = srv;
             }
 
             foreach (var txt in records.OfType<TXTRecord>())
             {
                 var key = Key(txt.Name);
-                if (!IsMeshInstance(key) || txt.TTL <= TimeSpan.Zero) continue;
+                if ((!IsMeshInstance(key) && !IsCastInstance(key)) || txt.TTL <= TimeSpan.Zero) continue;
                 _txt[key] = txt.Strings
                     .Select(s => s.Split('=', 2))
                     .Where(parts => parts.Length == 2)
@@ -222,6 +252,10 @@ public class MeshDiscovery : IDisposable
             {
                 if (!_txt.TryGetValue(instance, out var props) || !props.TryGetValue("id", out var uuid))
                     continue;
+                var isCast = IsCastInstance(instance);
+                if (isCast && (!int.TryParse(props.GetValueOrDefault("ca"), out var capabilities) ||
+                               (capabilities & 4) == 0))
+                    continue;
                 var target = Key(srv.Target);
                 if (!_hostIps.TryGetValue(target, out var ip))
                 {
@@ -229,8 +263,21 @@ public class MeshDiscovery : IDisposable
                     continue;
                 }
                 var signature = $"{uuid}|{ip}|{srv.Port}|{props.GetValueOrDefault("name")}|{props.GetValueOrDefault(CastTxtKey)}|{props.GetValueOrDefault("explorer")}|{props.GetValueOrDefault("shared")}|{props.GetValueOrDefault("clipboard")}|{props.GetValueOrDefault("control")}|{props.GetValueOrDefault("jpeg")}|{props.GetValueOrDefault("share-state")}";
+                if (isCast) signature += "|" + props.GetValueOrDefault("fn");
                 if (_emitted.TryGetValue(instance, out var prev) && prev == signature) continue;
                 _emitted[instance] = signature;
+                if (isCast)
+                {
+                    castToEmit.Add(new DiscoveredDevice
+                    {
+                        Uuid = "google-cast:" + uuid,
+                        Name = props.GetValueOrDefault("fn", instance[..^GoogleCastSuffix.Length]),
+                        Platform = "google-cast",
+                        IpAddress = ip,
+                        Port = srv.Port
+                    });
+                    continue;
+                }
                 toEmit.Add(new DiscoveredDevice
                 {
                     Uuid = uuid,
@@ -250,6 +297,7 @@ public class MeshDiscovery : IDisposable
         }
         foreach (var host in hostsToQuery) _mdns?.SendQuery(host, type: DnsType.A);
         foreach (var device in toEmit) _onFound?.Invoke(device);
+        foreach (var device in castToEmit) _onCastFound?.Invoke(device);
     }
 
     public void Stop()

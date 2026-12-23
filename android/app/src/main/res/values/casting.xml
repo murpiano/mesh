@@ -1,10 +1,31 @@
 <resources>
-    <string name="system_cast">Cast to TV</string>
-    <string name="cast_miracast">Mirror screen · Miracast</string>
-    <string name="cast_google">Photo / video · Google Cast</string>
+    <string name="cast_tech_mesh">Screen (Mesh)</string>
+    <string name="receiver_fullscreen">Full screen</string>
+    <string name="receiver_window">Window</string>
+    <string name="receiver_half">Medium window (½ screen)</string>
+    <string name="receiver_quarter">Small window (¼ screen)</string>
+    <string name="receiver_close_viewing">Close viewing window</string>
+    <string name="cast_tech_google_screen">Screen (Google Cast)</string>
+    <string name="cast_tech_google_media">Photo/video (Google Cast)</string>
+    <string name="cast_tech_wireless">Screen (Miracast)</string>
+    <string name="cast_screen_available">Choose %1$s in Android Cast, then select Entire screen.</string>
+    <string name="cast_media_available">Send a photo or video to %1$s.</string>
+    <string name="cast_choose_media">Choose photo or video</string>
+    <string name="cast_route_not_detected">No %1$s route was detected for %2$s.</string>
+    <string name="cast_no_routes">No casting route was detected for %1$s.</string>
+    <string name="cast_mesh_pair_hint">Connect to %1$s in Devices to pair with Mesh and cast your screen.</string>
+    <string name="cast_mesh_connect_hint">Connect to %1$s in Devices to cast your screen via Mesh.</string>
+    <string name="cast_mesh_offline_hint">Make sure %1$s is reachable on the network, then connect in Devices to cast via Mesh.</string>
+    <string name="cast_active_on_device">Casting to %1$s via %2$s.</string>
+    <string name="cast_peer_busy_sharing">%1$s is busy sharing its screen. Stop casting on %1$s first.</string>
+    <string name="cast_selected_app_paused">Shared app is hidden. Open it again to resume the picture, or start a new cast of the entire screen to switch apps.</string>
+    <string name="cast_stop_in_android">Stop in Android Cast</string>
+    <string name="system_cast">Mirror phone screen on TV</string>
+    <string name="cast_miracast">Mirror screen (system cast)</string>
+    <string name="cast_google">Photo / video (Google Cast)</string>
     <string name="cast_cancel">Cancel</string>
-    <string name="cast_open_settings">Open wireless display</string>
-    <string name="cast_miracast_help">On the TV, open Screen Mirroring / Miracast. On the next screen, enable Wireless display and select your TV. Confirm the connection on the TV if asked.\n\nXiaomi requires Portable hotspot to be off for Cast. Turning it off disconnects devices using that hotspot. Mesh will not change your network automatically.\n\nYour phone and TV must both support Miracast. The system handles screen/audio sharing and stopping the cast.</string>
+    <string name="cast_open_settings">Choose TV</string>
+    <string name="cast_miracast_help">Choose your TV in the phone\'s Cast settings. If it is missing, enable screen mirroring on the TV. Select Entire screen in the system prompt to mirror PDF pages and other apps.\n\nOn Xiaomi, turn off Portable hotspot if wireless display requires it; devices using the hotspot will disconnect. Mesh does not change network settings. The TV and phone need a compatible system casting route, such as Google Cast screen mirroring or Miracast.</string>
     <string name="system_cast_unavailable">System Cast is unavailable on this phone. Use its quick settings or Google Home for a compatible TV, or open Mesh on both devices.</string>
     <string name="cast_routes_help">Google Cast: tap a TV to send a photo/video. Only the selected file is shared locally until stopped. Mesh devices: pair, then open Cast.</string>
 </resources>

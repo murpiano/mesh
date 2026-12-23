@@ -1,5 +1,5 @@
 # Builds both apps for a published release and attaches them to it: the signed Android APK
-# and the Windows installer plus a portable self-contained .exe. Run it by hand with a tag to
+# and the Windows installer plus a portable self-contained ZIP. Run it by hand with a tag to
 # rebuild the files of an existing release.
 name: Release assets
 
@@ -46,17 +46,18 @@ jobs:
           & $iscc "/DAppVersion=$version" 'installer\Mesh.iss'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Move-Item "dist\Mesh-windows-x64-setup.exe" .
+          Compress-Archive -Path 'Mesh-windows-x64.exe', 'publish\ThirdParty' -DestinationPath 'Mesh-windows-x64.zip'
       - name: Checksums
         shell: bash
         run: |
-          for file in Mesh-windows-x64*.exe; do
+          for file in Mesh-windows-x64-setup.exe Mesh-windows-x64.zip; do
             sha256sum "$file" > "$file.sha256"
           done
       - name: Upload
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" Mesh-windows-x64*.exe Mesh-windows-x64*.exe.sha256 --clobber
+        run: gh release upload "$TAG" Mesh-windows-x64-setup.exe Mesh-windows-x64-setup.exe.sha256 Mesh-windows-x64.zip Mesh-windows-x64.zip.sha256 --clobber
 
   android:
     runs-on: ubuntu-latest

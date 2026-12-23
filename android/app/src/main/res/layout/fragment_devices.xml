@@ -171,17 +171,6 @@
             </LinearLayout>
         </LinearLayout>
 
-        <Button
-            android:id="@+id/systemCastButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:minHeight="48dp"
-            android:background="@drawable/ripple_rounded"
-            android:padding="6dp"
-            android:textColor="@color/text_primary"
-            android:textAllCaps="false"
-            android:text="@string/system_cast" android:visibility="gone"/>
-
         <ListView
             android:id="@+id/deviceListView"
             android:layout_width="match_parent"

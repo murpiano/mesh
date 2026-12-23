@@ -36,6 +36,7 @@ class ScreenCaster(
     /** Called once when the cast ends by itself: the system revoked the capture, the encoder
      * failed, or the media plane died. Never called by [stop]. */
     var onEnded: ((String) -> Unit)? = null
+    var onVisibilityChanged: ((Boolean) -> Unit)? = null
 
     private var codec: MediaCodec? = null
     private var inputSurface: Surface? = null
@@ -63,6 +64,7 @@ class ScreenCaster(
             capturedVisible = isVisible
             waitingForVisibleKeyframe = true
             visibilityChanges.trySend(isVisible)
+            onVisibilityChanged?.invoke(isVisible)
         }
 
         override fun onCapturedContentResize(width: Int, height: Int) {

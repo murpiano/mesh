@@ -25,6 +25,7 @@ class GoogleCastUi(private val activity: AppCompatActivity, private val changed:
     private var closed = false
     var fileStatus: String = ""
         private set
+    val hasActiveMedia: Boolean get() = server != null
     val controller = GoogleCastController(activity, changed, { showControls() }, { clearMedia() })
     private val picker = activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val expected = pickerSession; pickerSession = null
@@ -42,7 +43,7 @@ class GoogleCastUi(private val activity: AppCompatActivity, private val changed:
         dialog?.dismiss()
         val actions = arrayOf("Choose photo or video", "Pause / resume", "Stop playback", "Disconnect")
         dialog = AlertDialog.Builder(activity, R.style.DarkAlertDialog)
-            .setTitle("${active.castDevice?.friendlyName ?: "TV"} · Google Cast")
+            .setTitle("${active.castDevice?.friendlyName ?: "TV"} (Google Cast)")
             .setItems(actions) { _, which ->
                 if (controller.session !== active) return@setItems
                 when (which) {

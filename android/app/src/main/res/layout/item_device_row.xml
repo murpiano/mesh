@@ -35,21 +35,10 @@
         android:id="@+id/deviceProtocol"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Google Cast"
         android:textSize="13sp"
-        android:textColor="@color/text_secondary"
+        android:textColor="@color/status_online"
         android:visibility="gone"/>
     </LinearLayout>
-
-    <ImageView
-        android:id="@+id/deviceCastButton"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:src="@drawable/ic_cast_white"
-        app:tint="@color/text_secondary"
-        android:padding="12dp"
-        android:contentDescription="Casting available"
-        android:visibility="gone"/>
 
     <TextView
         android:id="@+id/stateText"

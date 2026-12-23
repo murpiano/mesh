@@ -33,15 +33,12 @@ internal static class DesktopCaster
             {
                 var current = settings();
                 if (current == null) return;
-                var quality = Math.Clamp(current.Quality, 0, 100);
+                var tier = CastQualityTier.Index(current.Quality);
                 var bounds = current.Placement.MonitorId == AllDisplaysId
                     ? Forms.SystemInformation.VirtualScreen
                     : (Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == current.Placement.MonitorId)
                         ?? Forms.Screen.PrimaryScreen ?? throw new IOException("No display is available.")).Bounds;
-                var scale = Math.Min(1, Math.Min((640.0 + quality * 16) / bounds.Width,
-                    (360.0 + quality * 9) / bounds.Height));
-                var width = Math.Max(1, (int)Math.Round(bounds.Width * scale));
-                var height = Math.Max(1, (int)Math.Round(bounds.Height * scale));
+                var (width, height) = CastQualityTier.Fit(bounds.Width, bounds.Height, current.Quality);
                 using var full = new Bitmap(bounds.Width, bounds.Height);
                 using (var graphics = Graphics.FromImage(full))
                     graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size);
@@ -53,11 +50,12 @@ internal static class DesktopCaster
                 }
                 using var bytes = new MemoryStream();
                 parameters.Param[0]?.Dispose();
-                parameters.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 40L + quality / 2);
+                parameters.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,
+                    new long[] { 45, 55, 70, 85 }[tier]);
                 image.Save(bytes, codec, parameters);
                 await WriteAsync(channel, writeGate, new CastFrame(CastFrameType.VideoJpeg,
                     DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000, bytes.ToArray()), token);
-                await Task.Delay(100 + quality * 2, token);
+                await Task.Delay(16, token);
             }
         }
         finally

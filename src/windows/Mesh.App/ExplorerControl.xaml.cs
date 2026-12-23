@@ -93,7 +93,7 @@ public partial class ExplorerControl : UserControl
         FileList.ItemsSource = result.Entries.Select(e => new Row(e)).ToArray();
         UpButton.IsEnabled = _sharedFolder && LocalChoice.IsChecked != true ? _parent.Length > 0 : Folder.Length > 0;
         var location = _sharedFolder && LocalChoice.IsChecked != true ? $"Stored on {_hostName}. " : "";
-        StatusText.Text = location + (result.Entries.Count == 0 ? "Folder is empty. Use Upload or New folder." : $"{result.Entries.Count} items · Ctrl+C / Ctrl+X, choose a folder, Ctrl+V");
+        StatusText.Text = location + (result.Entries.Count == 0 ? "Folder is empty. Use Upload or New folder." : $"{result.Entries.Count} items (Ctrl+C / Ctrl+X, choose a folder, Ctrl+V)");
     }
     private ExplorerEntry[] Selected() => FileList.SelectedItems.Cast<Row>().Select(r => r.Entry).ToArray();
     private ExplorerEntry One() => Selected().Length == 1 ? Selected()[0] : throw new IOException("Select one file or folder.");
@@ -134,7 +134,7 @@ public partial class ExplorerControl : UserControl
         var now = Environment.TickCount64;
         if (now - _lastProgress < 100 && done != size) return;
         _lastProgress = now;
-        Dispatcher.InvokeAsync(() => StatusText.Text = $"{name} · {FormatSize(done)} / {FormatSize(size)}");
+        Dispatcher.InvokeAsync(() => StatusText.Text = $"{name} ({FormatSize(done)} / {FormatSize(size)})");
     }
     private void NewFolderClicked(object sender, RoutedEventArgs e) => _ = Run(async token =>
     {

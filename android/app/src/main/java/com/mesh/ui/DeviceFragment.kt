@@ -169,6 +169,10 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
         castChild()?.render()
     }
 
+    fun receivingChild(): CastControlsFragment? = castChild()
+
+    fun showCastSection() = selectSection(Section.CAST)
+
     fun chatChild(): ChatFragment? = childFragmentManager.findFragmentById(R.id.deviceChildContainer) as? ChatFragment
 
     /** Updates the status stripe color and, if the chat section is showing, its Send-enabled

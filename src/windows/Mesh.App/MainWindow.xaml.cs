@@ -17,6 +17,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Mesh.Core;
 using Microsoft.Web.WebView2.Core;
+using RikRealization.ClassicCast.Media;
 using Forms = System.Windows.Forms;
 
 namespace Mesh.App;
@@ -78,6 +79,7 @@ public partial class MainWindow : Window, IPairingPrompt
     // Live mDNS presence, keyed by uuid. Source of truth for "is this device online right now";
     // merged with PairedDeviceStore (on disk) into _deviceRows, the unified list the UI binds to.
     private readonly Dictionary<string, DiscoveredDevice> _discovered = new();
+    private readonly Dictionary<string, DiscoveredDevice> _castDiscovered = new();
     private IReadOnlyList<string> _lanHosts = Array.Empty<string>();
     private CancellationTokenSource? _lanScan;
     private readonly ObservableCollection<DeviceRow> _deviceRows = new();
@@ -114,6 +116,10 @@ public partial class MainWindow : Window, IPairingPrompt
     private readonly DarkPopup _popup;
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _clipboardStatusTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private readonly DispatcherTimer _castInlineOverlayTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private Point? _castInlinePointer;
+    private (CastStartMessage Message, string PeerUuid, string PeerName, MeshSession Session)? _pendingInboundCast;
+    private readonly Dictionary<string, string> _knownPeerPlatforms = new();
 
     // The device page currently shown, if any — independent of which single peer is actually
     // connected right now (_meshPeerUuid/_meshSession). The page shows that peer's persisted chat
@@ -127,11 +133,34 @@ public partial class MainWindow : Window, IPairingPrompt
     private TextBox? _selectionBubble;
     // The one cast this PC is currently receiving, if any. One at a time, like the session.
     private CastSession? _castSession;
+    private CastPlaybackControls CastControlsPanel => InlinePlaybackControls;
+    private readonly Dictionary<string, int> _castDirections = new();
+    private readonly Dictionary<string, CastSettings> _receiveCastDrafts = new();
+    private bool _renderingCastDirection;
     private string? _outboundCastId;
     private CancellationTokenSource? _outboundCastStop;
-    private bool _outboundCastReady;
+    private readonly SemaphoreSlim _outboundCastMediaGate = new(1, 1);
     private CastSettings? _outboundCastSettings;
+    private IReadOnlyList<CastMonitor>? _outboundReceiverMonitors;
+    private string? _outboundReceiverMonitorId;
     private bool _outboundRendering;
+    private MirroringSession? _googleCastMirror;
+    private CastSettings? _googleCastAppliedSettings;
+    private Task? _googleCastStartTask;
+    private Task? _googleCastReconfigureTask;
+    private CancellationTokenSource? _googleCastLaunch;
+    private CancellationTokenSource? _googleCastReconfigureCancel;
+    private DiscoveredDevice? _googleCastRoute;
+    private string? _googleCastRouteId;
+    private string? _googleCastTargetUuid;
+    private DateTimeOffset _googleCastStartedAt;
+    private bool _googleCastConfirmed;
+    private bool _googleCastStopping;
+    private bool _googleCastReconfiguring;
+    private int _googleCastSettingsVersion;
+    private string? _googleCastError;
+    private readonly DispatcherTimer _googleCastStatsTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _googleCastSettingsTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
 
     // All pairing work is marshalled onto the UI thread, so a plain flag is enough to keep
     // a double-click or an incoming connection from racing an attempt already in flight.
@@ -222,7 +251,17 @@ public partial class MainWindow : Window, IPairingPrompt
         try { AppStartupSettings.Apply(_drives.HasMappings); }
         catch (Exception ex) { DebugLog.Write("Startup setting: " + ex); }
         Title = MeshApp.Name;
-        CastControlsPanel.SettingsChanged += SendCastSettings;
+        InlinePlaybackControls.SettingsChanged += SendCastSettings;
+        InlinePlaybackControls.RotateRequested += () =>
+        {
+            CastInlineRotation.Angle = (CastInlineRotation.Angle + 90) % 360;
+        };
+        _castInlineOverlayTimer.Tick += (_, _) =>
+        {
+            _castInlineOverlayTimer.Stop();
+            if (InlinePlaybackControls.IsMenuOpen) _castInlineOverlayTimer.Start();
+            else CastInlineOverlay.Visibility = Visibility.Collapsed;
+        };
         DeviceListBox.ItemsSource = _deviceRows;
         BlockedListBox.ItemsSource = _blockedRows;
         ChatListBox.ItemsSource = _chatRows;
@@ -236,6 +275,13 @@ public partial class MainWindow : Window, IPairingPrompt
         {
             _clipboardStatusTimer.Stop();
             ClipboardStatusText.Text = "";
+        };
+        _googleCastStatsTimer.Tick += GoogleCastStatsTick;
+        _googleCastSettingsTimer.Tick += (_, _) =>
+        {
+            _googleCastSettingsTimer.Stop();
+            if (!_googleCastReconfiguring && !_googleCastStopping && _googleCastMirror != null)
+                _googleCastReconfigureTask = ReconfigureGoogleCastAsync();
         };
 
         // Loaded once and cached for the window's lifetime.
@@ -263,6 +309,7 @@ public partial class MainWindow : Window, IPairingPrompt
             _discovery.Dispose();
             _discovery = new MeshDiscovery();
             _discovered.Clear();
+            _castDiscovered.Clear();
             _lanHosts = Array.Empty<string>();
             RebuildDeviceRows();
             StartDiscovery();
@@ -271,7 +318,19 @@ public partial class MainWindow : Window, IPairingPrompt
 
         var trayMenu = new Forms.ContextMenuStrip();
         trayMenu.Items.Add("Открыть Mesh", null, (_, _) => Dispatcher.Invoke(RestoreFromTray));
-        trayMenu.Items.Add("Выход", null, (_, _) => Dispatcher.Invoke(() => { _exitRequested = true; Close(); }));
+        var trayStopCast = trayMenu.Items.Add("Остановить трансляцию", null, (_, _) =>
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (_googleCastRouteId != null) _ = StopGoogleCastMirrorAsync();
+                else if (_outboundCastId != null) StopOutboundCast("Stopped on this PC.");
+            }));
+        var trayExit = trayMenu.Items.Add("Выход", null, (_, _) => Dispatcher.InvokeAsync(ExitFromTray));
+        trayMenu.Opening += (_, _) =>
+        {
+            var casting = _googleCastRouteId != null || _outboundCastId != null;
+            trayStopCast.Enabled = casting;
+            trayExit.Text = casting ? "Выход и остановка трансляции" : "Выход";
+        };
         _trayIcon = new Forms.NotifyIcon
         {
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application,
@@ -289,6 +348,9 @@ public partial class MainWindow : Window, IPairingPrompt
             args.Cancel = true;
             Hide();
             ShowInTaskbar = false;
+            if (_googleCastRouteId != null || _outboundCastId != null)
+                _trayIcon?.ShowBalloonTip(2500, MeshApp.Name,
+                    "Трансляция продолжается. Остановить её можно через значок Mesh в трее.", Forms.ToolTipIcon.Info);
         };
         Closed += OnWindowClosed;
     }
@@ -299,6 +361,13 @@ public partial class MainWindow : Window, IPairingPrompt
         Show();
         WindowState = WindowState.Normal;
         Activate();
+    }
+
+    private async void ExitFromTray()
+    {
+        await StopGoogleCastMirrorAsync();
+        _exitRequested = true;
+        Close();
     }
 
     private void OnNetworkAddressChanged(object? sender, EventArgs e) =>
@@ -329,6 +398,7 @@ public partial class MainWindow : Window, IPairingPrompt
     private void OpenDevicePage(string uuid, string name)
     {
         _popup.Dismiss();
+        if (_openPeerUuid != uuid) _googleCastError = null;
         _openPeerUuid = uuid;
         DeviceNameText.Text = name;
         DevicesPage.Visibility = Visibility.Collapsed;
@@ -338,7 +408,8 @@ public partial class MainWindow : Window, IPairingPrompt
         ChatSectionTab.Opacity = paired ? 1 : 0.4;
         ExplorerSectionTab.Opacity = paired ? 1 : 0.4;
         ChatInputBox.Clear();
-        CastTechnologySelect.SelectedIndex = 0;
+        CastTechnologySelect.SelectedIndex = _deviceRows.FirstOrDefault(r => r.Uuid == uuid)?.GoogleCastRouteId != null
+            ? 1 : 0;
         SelectSection(paired ? Section.Chat : Section.Cast);
         ReloadChat(uuid);
         RefreshDevicePageState();
@@ -429,8 +500,7 @@ public partial class MainWindow : Window, IPairingPrompt
         DevicesStateHeading.Text = ru ? "Состояние" : "State";
         ExplorerSection.SetLanguage(ru);
         DeviceRow.UseRussian = ru;
-        CastControlsPanel.SetLanguage(ru);
-        OutboundAudioCheck.Content = ru ? "Транслировать звук" : "Cast sound";
+        OutboundAudioCheck.Content = ru ? "Звук" : "Sound";
         LanguageRu.Tag = ru ? "active" : null;
         LanguageEn.Tag = ru ? null : "active";
     }
@@ -642,7 +712,7 @@ public partial class MainWindow : Window, IPairingPrompt
     private void DeviceRow_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: DeviceRow row } ||
-            (!row.IsPaired && !row.SupportsCast)) return;
+            (!row.IsPaired && !row.HasCastOption)) return;
         OpenDevicePage(row.Uuid, row.Name);
     }
 
@@ -681,14 +751,15 @@ public partial class MainWindow : Window, IPairingPrompt
         {
             if (_outboundCastId != null) StopOutboundCast("Stopped on this PC.");
             else StartOutboundCast(row);
-        }, enabled: _ => row.SupportsCast && row.SupportsJpeg && row.IsConnectedNow,
+        }, enabled: _ => _googleCastRouteId == null && row.SupportsCast && row.SupportsJpeg && row.IsConnectedNow,
             availableColor: (Brush)Application.Current.FindResource("TextPrimary"));
     }
 
     private void StartOutboundCast(DeviceRow row)
     {
         if (_meshSession?.State != MeshSessionState.Connected || _meshPeerUuid != row.Uuid) return;
-        if (_castSession != null) { ShowToast("Stop the incoming cast first."); return; }
+        if (_googleCastRouteId != null) { ShowToast("Stop the current cast first."); return; }
+        if (IsPeerSharingScreen(row.Uuid)) { ShowToast("Stop the incoming cast first."); return; }
         // Take whatever the person picked in the outbound controls before starting; only the
         // monitor list is refreshed, since screens can change between two casts.
         var monitors = OutboundMonitors();
@@ -702,27 +773,13 @@ public partial class MainWindow : Window, IPairingPrompt
             Placement = preset.Placement with { MonitorId = monitorId },
             Monitors = monitors
         };
+        _outboundReceiverMonitors = null;
+        _outboundReceiverMonitorId = null;
         _outboundCastId = Guid.NewGuid().ToString();
-        _outboundCastReady = false;
         _outboundCastStop = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
         _ = _meshSession.SendAsync(new CastStartMessage(_outboundCastId));
         RefreshCastSection();
-        ShowToast("Waiting for " + row.Name + " to receive the screen...");
-        var castId = _outboundCastId;
-        var cancellation = _outboundCastStop.Token;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(TimeSpan.FromSeconds(30), cancellation);
-                await Dispatcher.InvokeAsync(() =>
-                {
-                    if (_outboundCastId == castId && !_outboundCastReady)
-                        StopOutboundCast("Receiver did not answer.");
-                });
-            }
-            catch (OperationCanceledException) { }
-        });
+        ShowToast("Screen sharing started. The other device chooses whether to receive.");
     }
 
     private void StopOutboundCast(string reason)
@@ -731,12 +788,14 @@ public partial class MainWindow : Window, IPairingPrompt
         if (id == null) return;
         _outboundCastId = null;
         _outboundCastSettings = null;
-        _outboundCastReady = false;
+        _outboundReceiverMonitors = null;
+        _outboundReceiverMonitorId = null;
         _outboundCastStop?.Cancel();
         _outboundCastStop?.Dispose();
         _outboundCastStop = null;
         if (_meshSession?.State == MeshSessionState.Connected)
             _ = _meshSession.SendAsync(new CastStopMessage(id, reason));
+        RebuildDeviceRows();
         RefreshCastSection();
     }
 
@@ -744,10 +803,14 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         if (_outboundCastId != message.CastId || !ReferenceEquals(session, _meshSession) ||
             peerUuid != _meshPeerUuid || _outboundCastStop == null) return;
-        _outboundCastReady = true;
         var stop = _outboundCastStop;
+        var entered = false;
         try
         {
+            await _outboundCastMediaGate.WaitAsync(stop.Token);
+            entered = true;
+            if (_outboundCastId != message.CastId) return;
+            RebuildDeviceRows();
             var fingerprint = PairedDeviceStore.Find(_pairedDevicesPath, peerUuid)?.Fingerprint
                 ?? throw new IOException("Pair this device again.");
             using var channel = await CastChannel.ConnectAsync(_identity, _meshPeerEndpoint.Ip,
@@ -765,8 +828,16 @@ public partial class MainWindow : Window, IPairingPrompt
                 }), stop.Token);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-        catch (Exception ex) { ShowToast("Cast stopped: " + ex.Message); }
-        finally { if (_outboundCastId == message.CastId) StopOutboundCast("Screen sharing ended."); }
+        catch (Exception ex) { ShowToast("Receiver unavailable: " + ex.Message); }
+        finally
+        {
+            if (entered && _outboundCastId == message.CastId)
+            {
+                RebuildDeviceRows();
+                RefreshCastSection();
+            }
+            if (entered) _outboundCastMediaGate.Release();
+        }
     }
 
     /// <summary>Right-click (the Android long-press): this device's actions, with its row
@@ -820,7 +891,7 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         var row = _deviceRows.FirstOrDefault(r => r.Uuid == uuid);
         if (row == null) return ConnectionStatus.Unpaired;
-        if (!row.IsPaired) return row.SupportsCast ? ConnectionStatus.Available : ConnectionStatus.Unpaired;
+        if (!row.IsPaired) return row.HasCastOption ? ConnectionStatus.Available : ConnectionStatus.Unpaired;
         if (row.IsConnectedNow) return ConnectionStatus.Connected;
         return row.IsOnline ? ConnectionStatus.Disconnected : ConnectionStatus.Offline;
     }
@@ -1011,6 +1082,10 @@ public partial class MainWindow : Window, IPairingPrompt
             device => Dispatcher.InvokeAsync(() => OnDeviceFound(device)),
             uuid => Dispatcher.InvokeAsync(() => OnDeviceLost(uuid)),
             _ => Dispatcher.InvokeAsync(ShowMdnsError));
+        _discovery.StartCastBrowsing(
+            device => Dispatcher.InvokeAsync(() => OnCastFound(device)),
+            uuid => Dispatcher.InvokeAsync(() => OnCastLost(uuid)),
+            _ => Dispatcher.InvokeAsync(ShowMdnsError));
         _lanScan?.Cancel();
         var scan = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
         _lanScan = scan;
@@ -1071,6 +1146,17 @@ public partial class MainWindow : Window, IPairingPrompt
         if (_discovered.Remove(uuid)) RebuildDeviceRows();
     }
 
+    private void OnCastFound(DiscoveredDevice device)
+    {
+        _castDiscovered[device.Uuid] = device;
+        RebuildDeviceRows();
+    }
+
+    private void OnCastLost(string uuid)
+    {
+        if (_castDiscovered.Remove(uuid)) RebuildDeviceRows();
+    }
+
     /// <summary>
     /// Recomputes the unified device list — every paired device (online or not) plus every
     /// currently-discovered-but-unpaired device — from <see cref="PairedDeviceStore"/> and the
@@ -1094,19 +1180,37 @@ public partial class MainWindow : Window, IPairingPrompt
         {
             var isPaired = paired.TryGetValue(uuid, out var pairedDevice);
             var isOnline = _discovered.TryGetValue(uuid, out var discovered);
+            if (isOnline) _knownPeerPlatforms[uuid] = discovered!.Platform;
+            _knownPeerPlatforms.TryGetValue(uuid, out var platform);
             var name = isOnline ? discovered!.Name : pairedDevice?.Name ?? uuid;
             var isConnectedNow = _meshPeerUuid == uuid && _meshSession != null &&
                 _meshSession.State == MeshSessionState.Connected;
             var isConnecting = _connectingUuid == uuid;
             var ip = isOnline ? discovered!.IpAddress : pairedDevice?.LastIp ?? "";
             var port = isOnline ? discovered!.Port : isPaired && ip.Length > 0 ? 59330 : 0;
+            var cast = isOnline ? _castDiscovered.Values.FirstOrDefault(c => c.IpAddress == ip && ip.Length > 0) : null;
             return new DeviceRow(uuid, name, isOnline, isPaired, isConnectedNow, isConnecting, ip, port,
                 IsHighlighted: _highlightedDeviceUuid == uuid,
                 SupportsCast: isConnectedNow || (isOnline && discovered!.SupportsCast),
                 SupportsJpeg: isConnectedNow || (isOnline && discovered!.SupportsJpeg),
-                IsReceivingMinimized: _castSession?.PeerUuid == uuid && !_castSession.Window.IsViewing);
+                IsReceivingMinimized: _castSession?.PeerUuid == uuid &&
+                    _castSession.Settings.Placement.Width != CastWindowSize.InApp && !_castSession.Window.IsViewing,
+                GoogleCastRouteId: cast?.Uuid,
+                OutgoingCastLabel: IsPeerSharingScreen(uuid)
+                    ? "Sharing screen (Mesh)" : _googleCastConfirmed && _googleCastTargetUuid == uuid
+                    ? "Receiving screen (Google Cast)" : _outboundCastId != null && _meshPeerUuid == uuid
+                    ? "Receiving screen (Mesh)" : null,
+                IsPhone: platform == "android",
+                IsTelevision: platform == "android-tv");
         })
         .ToList();
+        var knownCastIds = rows.Select(r => r.GoogleCastRouteId).Where(id => id != null).ToHashSet();
+        rows.AddRange(_castDiscovered.Values.Where(c => !knownCastIds.Contains(c.Uuid) &&
+            !blockedUuids.Contains(c.Uuid)).Select(c => new DeviceRow(c.Uuid, c.Name,
+                true, false, false, false, c.IpAddress, c.Port, false, false,
+                GoogleCastRouteId: c.Uuid,
+                OutgoingCastLabel: _googleCastConfirmed && _googleCastTargetUuid == c.Uuid
+                    ? "Google Cast (screen)" : null)));
         var knownIps = rows.Select(r => r.IpAddress).Where(ip => ip.Length > 0).ToHashSet();
         rows.AddRange(_lanHosts.Where(ip => !knownIps.Contains(ip) && !blockedUuids.Contains("lan:" + ip))
             .Select(ip => new DeviceRow("lan:" + ip, ip, true, false, false, false, ip, 0, false, false)));
@@ -1780,6 +1884,12 @@ public partial class MainWindow : Window, IPairingPrompt
                 {
                     if (ReferenceEquals(session, _meshSession))
                     {
+                        if (_pendingInboundCast is { } pending && pending.Message.CastId == castStop.CastId)
+                        {
+                            _pendingInboundCast = null;
+                            RebuildDeviceRows();
+                            RefreshCastSection();
+                        }
                         if (_outboundCastId == castStop.CastId)
                             StopOutboundCast(castStop.Reason);
                         EndCast(castStop.CastId, string.IsNullOrEmpty(castStop.Reason)
@@ -1820,27 +1930,200 @@ public partial class MainWindow : Window, IPairingPrompt
 
     // Cast controls ---------------------------------------------------------------------
 
+    private void CastInlineImage_Click(object sender, MouseButtonEventArgs e)
+    {
+        CastInlineOverlay.Visibility = CastInlineOverlay.Visibility == Visibility.Visible
+            ? Visibility.Collapsed : Visibility.Visible;
+        _castInlinePointer = e.GetPosition(CastInlinePlayer);
+        RestartInlineOverlayTimer();
+        e.Handled = true;
+    }
+
+    private void CastInlineMouseMove(object sender, MouseEventArgs e)
+    {
+        var pointer = e.GetPosition(CastInlinePlayer);
+        if (_castInlinePointer is Point previous && (pointer - previous).Length < 3) return;
+        _castInlinePointer = pointer;
+        CastInlineOverlay.Visibility = Visibility.Visible;
+        RestartInlineOverlayTimer();
+    }
+
+    private void CastInlineOverlay_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (InlinePlaybackControls.IsMouseOver) return;
+        CastInlineOverlay.Visibility = Visibility.Collapsed;
+        _castInlineOverlayTimer.Stop();
+        _castInlinePointer = e.GetPosition(CastInlinePlayer);
+        e.Handled = true;
+    }
+
+    private void RestartInlineOverlayTimer()
+    {
+        _castInlineOverlayTimer.Stop();
+        if (CastInlineOverlay.Visibility == Visibility.Visible) _castInlineOverlayTimer.Start();
+    }
+
+    private void CastInlinePlayer_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        ClipInlineScreen();
+
+    private void ClipInlineScreen()
+    {
+        var phone = _deviceRows.FirstOrDefault(r => r.Uuid == _castSession?.PeerUuid)?.IsPhone == true;
+        CastInlinePlayer.Clip = phone && CastInlinePlayer.ActualWidth > 0 && CastInlinePlayer.ActualHeight > 0
+            ? new RectangleGeometry(new Rect(0, 0, CastInlinePlayer.ActualWidth, CastInlinePlayer.ActualHeight), 23, 23)
+            : null;
+    }
+
     private void RefreshCastSection()
     {
         var row = _deviceRows.FirstOrDefault(r => r.Uuid == _openPeerUuid);
+        var direction = CastDirection(_openPeerUuid);
+        var activeReceive = _castSession;
+        var inlineCast = activeReceive != null && _openPeerUuid != null &&
+            activeReceive.PeerUuid == _openPeerUuid &&
+            activeReceive.Settings.Placement.Mode == CastPlacementMode.Window &&
+            activeReceive.Settings.Placement.Width == CastWindowSize.InApp;
+        var inlineFrameReady = inlineCast && CastInlineImage.Source != null;
+        CastInlineFrame.Visibility = inlineFrameReady && direction == 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (inlineCast && row != null)
+        {
+            CastInlineBezel.CornerRadius = row.IsPhone ? new CornerRadius(34) :
+                row.IsTelevision ? new CornerRadius(10) : new CornerRadius(3);
+            CastInlineBezel.BorderThickness = row.IsPhone ? new Thickness(11, 13, 11, 13) :
+                row.IsTelevision ? new Thickness(9, 9, 9, 14) : new Thickness(6, 6, 6, 9);
+            CastInlineStand.Visibility = row.IsPhone ? Visibility.Collapsed : Visibility.Visible;
+            CastInlineStem.Width = row.IsTelevision ? 20 : 13;
+            CastInlineFoot.Width = row.IsTelevision ? 130 : 90;
+            CastInlinePlayer.MaxWidth = row.IsPhone ? 265 : 720;
+            ClipInlineScreen();
+        }
+        if (!inlineCast || direction != 1)
+        {
+            CastInlineOverlay.Visibility = Visibility.Collapsed;
+        }
+        CastActionPanel.Visibility = inlineFrameReady && direction == 1 ? Visibility.Collapsed : Visibility.Visible;
+        _renderingCastDirection = true;
+        CastDirectionSelect.SelectedIndex = direction;
+        _renderingCastDirection = false;
         var meshAvailable = _castSession?.PeerUuid == _openPeerUuid ||
             row?.SupportsCast == true && row.SupportsJpeg && row.IsConnectedNow;
-        var choices = new[] { meshAvailable, false, false };
+        var castAvailable = row?.GoogleCastRouteId != null && GoogleCastMirror.IsEncoderAvailable;
+        var googleRunningHere = _googleCastRouteId != null && _googleCastTargetUuid == _openPeerUuid;
+        var choices = new[] { meshAvailable, castAvailable || googleRunningHere,
+            row?.GoogleCastRouteId != null && FindChrome() != null, false };
         for (var i = 0; i < choices.Length; i++)
             if (CastTechnologySelect.Items[i] is ComboBoxItem item)
+            {
+                item.IsEnabled = choices[i];
+                item.Opacity = choices[i] ? 1 : 0.35;
                 item.Foreground = Brush(choices[i] ? "TextPrimary" : "TextSecondary");
+            }
         if (CastTechnologySelect.SelectedIndex < 0)
         {
             CastTechnologySelect.SelectedIndex = 0;
             return;
         }
         var selected = CastTechnologySelect.SelectedIndex;
-        if (selected is < 0 or > 2) return;
+        if (selected is < 0 or > 3) return;
+        if (direction == 2 && _openPeerUuid is { } busyPeer && IsPeerSharingScreen(busyPeer))
+        {
+            CastTechnologyRow.Visibility = Visibility.Collapsed;
+            CastMeshHint.Visibility = Visibility.Collapsed;
+            CastControlsPanel.Visibility = Visibility.Collapsed;
+            OutboundCastControlsPanel.Visibility = Visibility.Collapsed;
+            CastStateText.Text = $"{DeviceNameText.Text} is busy sharing its screen. Stop casting on {DeviceNameText.Text} first.";
+            CastStateText.Visibility = Visibility.Visible;
+            StartCastButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+        string? meshHint = null;
+        if (row?.IsMesh == true && !meshAvailable)
+        {
+            meshHint = !row.IsPaired && row.SupportsCast && row.SupportsJpeg
+                ? $"Connect to {row.Name} in Devices to pair with Mesh and cast your screen."
+                : row.IsPaired && !row.IsOnline
+                    ? $"Make sure {row.Name} is reachable on the network, then connect in Devices to cast via Mesh."
+                    : row.IsPaired && !row.IsConnectedNow
+                        ? $"Connect to {row.Name} in Devices to cast your screen via Mesh."
+                        : null;
+        }
+        CastMeshHint.Text = meshHint;
+        CastMeshHint.Visibility = direction == 2 && meshHint != null && selected != 0 &&
+            _outboundCastId == null && _googleCastRouteId == null
+            ? Visibility.Visible : Visibility.Collapsed;
+        CastTechnologyRow.Visibility = direction == 2 ? Visibility.Visible : Visibility.Collapsed;
+        CastTechnologySelect.IsEnabled = direction == 2 && _outboundCastId == null && _googleCastRouteId == null;
+        CastTechnologySelect.Opacity = CastTechnologySelect.IsEnabled ? 1 : 0.35;
+        if (direction != 2)
+        {
+            var incoming = _castSession?.PeerUuid == _openPeerUuid ? _castSession : null;
+            CastControlsPanel.Visibility = direction == 1 ? Visibility.Visible : Visibility.Collapsed;
+            CastControlsPanel.IsEnabled = direction == 1;
+            CastControlsPanel.Opacity = 1;
+            if (direction == 1 && _openPeerUuid is { } receivePeer)
+                CastControlsPanel.Render(incoming?.Settings ?? ReceiveCastDraft(receivePeer));
+            OutboundCastControlsPanel.Visibility = Visibility.Collapsed;
+            CastStateText.Text = direction == 0 ? "Casting is off for this device."
+                : incoming != null ? $"Receiving {DeviceNameText.Text}'s screen."
+                : $"Ready to receive from {DeviceNameText.Text}.";
+            CastStateText.Visibility = Visibility.Visible;
+            StartCastButton.Visibility = incoming != null && !inlineCast && !incoming.Window.IsViewing
+                ? Visibility.Visible : Visibility.Collapsed;
+            StartCastButton.Content = "Continue watching";
+            return;
+        }
+        OutboundCastControlsPanel.Opacity = 1;
+        CastControlsPanel.Opacity = 1;
+        CastStateText.Visibility = Visibility.Visible;
+        if (_googleCastRouteId != null && !googleRunningHere)
+        {
+            CastStateText.Text = "Stop the current Google Cast screen share before switching devices.";
+            StartCastButton.Visibility = Visibility.Collapsed;
+            CastControlsPanel.Visibility = Visibility.Collapsed;
+            OutboundCastControlsPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
         if (!choices[selected])
         {
-            var name = selected == 0 ? "Mesh screen" : selected == 1 ? "Google Cast" : "Miracast";
-            CastStateText.Text = "This device does not support " + name + ".";
+            var name = selected == 0 ? "Mesh screen" : selected is 1 or 2 ? "Google Cast" : "Miracast";
+            CastStateText.Text = selected == 1 && row?.GoogleCastRouteId != null && !GoogleCastMirror.IsEncoderAvailable
+                ? "FFmpeg is missing. Install it or put ffmpeg.exe next to Mesh.App.exe to cast this PC screen."
+                : selected == 0 && meshHint != null ? meshHint
+                : "This device does not support " + name + ".";
             StartCastButton.Visibility = Visibility.Collapsed;
+            CastControlsPanel.Visibility = Visibility.Collapsed;
+            OutboundCastControlsPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (selected == 1)
+        {
+            var castStats = _googleCastMirror?.Snapshot();
+            CastStateText.Text = googleRunningHere
+                ? _googleCastReconfiguring ? "Applying cast settings to " + DeviceNameText.Text + "..."
+                    : _googleCastMirror == null ? "Connecting to " + DeviceNameText.Text + "..."
+                    : _googleCastConfirmed
+                        ? $"This PC's screen is on {DeviceNameText.Text} " +
+                          $"({castStats!.FramesPerSecond:0} fps, sound {(castStats.AudioActive ? "on" : "off")})." +
+                          (castStats.AudioUnavailableReason is { } audioReason ? " Audio: " + audioReason : "")
+                    : "Waiting for " + DeviceNameText.Text + " to receive the screen..."
+                : _googleCastError ?? "";
+            CastStateText.Visibility = CastStateText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            StartCastButton.Content = googleRunningHere
+                ? _googleCastMirror == null && !_googleCastReconfiguring ? "Cancel" : "Stop casting"
+                : "Cast this screen";
+            StartCastButton.IsEnabled = !_googleCastStopping;
+            StartCastButton.Visibility = Visibility.Visible;
+            CastControlsPanel.Visibility = Visibility.Collapsed;
+            OutboundCastControlsPanel.Visibility = Visibility.Visible;
+            OutboundCastControlsPanel.IsEnabled = !googleRunningHere || _googleCastMirror != null;
+            RenderOutboundCastSettings(PrepareOutboundSettings(googleCast: true));
+            return;
+        }
+        if (selected == 2)
+        {
+            CastStateText.Text = $"Open the file in Chrome (Ctrl+O), choose Cast, then Sources > Cast tab and {DeviceNameText.Text}.";
+            StartCastButton.Content = "Open Chrome";
+            StartCastButton.Visibility = Visibility.Visible;
             CastControlsPanel.Visibility = Visibility.Collapsed;
             OutboundCastControlsPanel.Visibility = Visibility.Collapsed;
             return;
@@ -1852,25 +2135,36 @@ public partial class MainWindow : Window, IPairingPrompt
         // the PC is the source, and the person should be able to set quality, the screen to
         // share and sound before pressing "Cast this screen", not only while it is already on.
         OutboundCastControlsPanel.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
+        OutboundCastControlsPanel.IsEnabled = true;
         if (running)
         {
-            CastStateText.Text = $"{DeviceNameText.Text}'s screen is showing on this PC.";
+            CastStateText.Text = CastInlineImage.Source == null
+                ? $"Waiting for {DeviceNameText.Text}'s screen..."
+                : $"{DeviceNameText.Text}'s screen is showing on this PC.";
             CastControlsPanel.Render(cast!.Settings);
-            StartCastButton.Visibility = cast!.Window.IsViewing ? Visibility.Collapsed : Visibility.Visible;
+            StartCastButton.Visibility = inlineCast || cast!.Window.IsViewing ? Visibility.Collapsed : Visibility.Visible;
             StartCastButton.Content = DeviceRow.UseRussian ? "Продолжить просмотр" : "Continue watching";
             return;
         }
         CastStateText.Text = _outboundCastId == null
-            ? $"This PC's screen can be shown on {DeviceNameText.Text}."
+            ? ""
             : $"This PC's screen is being sent to {DeviceNameText.Text}.";
+        CastStateText.Visibility = _outboundCastId == null ? Visibility.Collapsed : Visibility.Visible;
         StartCastButton.Visibility = Visibility.Visible;
         StartCastButton.Content = _outboundCastId == null ? "Cast this screen" : "Stop casting";
-        if (_outboundCastSettings is not { } outbound)
-        {
-            outbound = DefaultOutboundCastSettings();
-            _outboundCastSettings = outbound;
-        }
-        RenderOutboundCastSettings(outbound);
+        RenderOutboundCastSettings(PrepareOutboundSettings(googleCast: false));
+    }
+
+    private CastSettings ReceiveCastDraft(string peerUuid)
+    {
+        if (_receiveCastDrafts.TryGetValue(peerUuid, out var saved)) return saved;
+        var monitors = CastMonitors.Current();
+        var primary = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors.FirstOrDefault();
+        var draft = new CastSettings(50, false,
+            new CastPlacement(CastPlacementMode.Window, primary?.Id ?? "", 0, 0,
+                CastWindowSize.InApp, CastWindowSize.InApp), monitors);
+        _receiveCastDrafts[peerUuid] = draft;
+        return draft;
     }
 
     /// <summary>The settings an outbound cast starts from when nothing was chosen yet: quality
@@ -1881,7 +2175,24 @@ public partial class MainWindow : Window, IPairingPrompt
         var monitors = OutboundMonitors();
         var selected = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors.FirstOrDefault();
         return new CastSettings(50, false,
-            new CastPlacement(CastPlacementMode.Fullscreen, selected?.Id ?? "", 0, 0, 0, 0), monitors);
+            new CastPlacement(CastPlacementMode.Window, selected?.Id ?? "", 0, 0,
+                CastWindowSize.InApp, CastWindowSize.InApp), monitors);
+    }
+
+    private CastSettings PrepareOutboundSettings(bool googleCast)
+    {
+        var current = _outboundCastSettings ?? DefaultOutboundCastSettings();
+        var monitors = OutboundMonitors().Where(m => !googleCast || m.Id != DesktopCaster.AllDisplaysId).ToArray();
+        var monitorId = current.Placement.MonitorId;
+        if (monitors.All(m => m.Id != monitorId))
+            monitorId = monitors.FirstOrDefault(m => m.IsPrimary)?.Id ?? monitors.FirstOrDefault()?.Id ?? "";
+        var settings = current with
+        {
+            Monitors = monitors,
+            Placement = current.Placement with { MonitorId = monitorId }
+        };
+        _outboundCastSettings = settings;
+        return settings;
     }
 
     /// <summary>The PC's screens as the sender advertises them to the phone: one entry per
@@ -1890,7 +2201,7 @@ public partial class MainWindow : Window, IPairingPrompt
     {
         var screens = Forms.Screen.AllScreens;
         var monitors = screens.Select((s, index) => new CastMonitor(s.DeviceName,
-            $"Display {index + 1} ({s.Bounds.Width} × {s.Bounds.Height})" + (s.Primary ? " · Primary" : ""),
+            $"Display {index + 1} ({s.Bounds.Width} × {s.Bounds.Height})" + (s.Primary ? " (Primary)" : ""),
             s.Bounds.Width, s.Bounds.Height, s.Primary)).ToList();
         if (screens.Length > 1)
         {
@@ -1907,8 +2218,7 @@ public partial class MainWindow : Window, IPairingPrompt
         _outboundRendering = true;
         try
         {
-            OutboundQualityLabel.Text = $"Quality {settings.Quality} — smooth to sharp";
-            OutboundQualitySlider.Value = settings.Quality;
+            OutboundQualitySelect.SelectedIndex = CastQualityTier.Index(settings.Quality);
             var monitorIds = OutboundMonitorSelect.Items.OfType<ComboBoxItem>()
                 .Select(item => item.Tag as string).ToArray();
             if (!monitorIds.SequenceEqual(settings.Monitors.Select(m => m.Id)))
@@ -1919,6 +2229,58 @@ public partial class MainWindow : Window, IPairingPrompt
             }
             OutboundMonitorSelect.SelectedItem = OutboundMonitorSelect.Items.OfType<ComboBoxItem>()
                 .FirstOrDefault(item => (string?)item.Tag == settings.Placement.MonitorId);
+            var phoneTarget = _deviceRows.FirstOrDefault(r => r.Uuid == _openPeerUuid)?.IsPhone == true;
+            var receiverMonitors = phoneTarget ? null : _outboundReceiverMonitors;
+            var multipleReceiverDisplays = receiverMonitors?.Count > 1;
+            OutboundWindow.Visibility = phoneTarget ? Visibility.Collapsed : Visibility.Visible;
+            OutboundHalf.Visibility = phoneTarget ? Visibility.Collapsed : Visibility.Visible;
+            OutboundQuarter.Visibility = phoneTarget ? Visibility.Collapsed : Visibility.Visible;
+            OutboundAll.Visibility = multipleReceiverDisplays ? Visibility.Visible : Visibility.Collapsed;
+            OutboundFull.Visibility = multipleReceiverDisplays ? Visibility.Collapsed : Visibility.Visible;
+            OutboundFullscreenMonitors.Children.Clear();
+            if (multipleReceiverDisplays && receiverMonitors != null)
+            {
+                foreach (var (monitor, index) in receiverMonitors.Select((value, index) => (value, index)))
+                {
+                    var number = monitor.Id.Split("DISPLAY", StringSplitOptions.None).LastOrDefault();
+                    if (!int.TryParse(number, out _)) number = (index + 1).ToString();
+                    var icon = new Grid { Width = 26, Height = 26 };
+                    icon.Children.Add(new System.Windows.Shapes.Rectangle
+                    {
+                        Stroke = Brush("TextPrimary"), StrokeThickness = 1.5,
+                        StrokeDashArray = new DoubleCollection { 2, 2 }
+                    });
+                    icon.Children.Add(new TextBlock { Text = number, FontSize = 16,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center });
+                    var label = $"Full screen (display {number})";
+                    var button = new RadioButton
+                    {
+                        Content = icon, ToolTip = label, Tag = monitor.Id,
+                        GroupName = "OutboundViewSize", Style = (Style)FindResource("CastModeIcon")
+                    };
+                    System.Windows.Automation.AutomationProperties.SetName(button, label);
+                    button.Checked += OutboundViewSizeChanged;
+                    button.IsChecked = settings.Placement.Mode == CastPlacementMode.Fullscreen &&
+                        (_outboundReceiverMonitorId ?? receiverMonitors[0].Id) == monitor.Id;
+                    OutboundFullscreenMonitors.Children.Add(button);
+                }
+            }
+            OutboundFullNumber.Visibility = Visibility.Collapsed;
+            OutboundFullSingleFrame.Visibility = Visibility.Visible;
+            OutboundAllDisplaysIcon.Visibility = Visibility.Collapsed;
+            var fullScreenLabel = "Full screen";
+            OutboundFull.ToolTip = fullScreenLabel;
+            System.Windows.Automation.AutomationProperties.SetName(OutboundFull, fullScreenLabel);
+            OutboundViewSizePanel.Visibility = CastTechnologySelect.SelectedIndex == 0
+                ? Visibility.Visible : Visibility.Collapsed;
+            var sizeButton = settings.Placement.Mode == CastPlacementMode.AllMonitors ? OutboundAll
+                : settings.Placement.Mode == CastPlacementMode.Fullscreen ? OutboundFull
+                : settings.Placement.Width == CastWindowSize.InApp ? OutboundInApp
+                : settings.Placement.Width == CastWindowSize.Half ? OutboundHalf
+                : settings.Placement.Width == CastWindowSize.Quarter ? OutboundQuarter : OutboundWindow;
+            if (!multipleReceiverDisplays || settings.Placement.Mode != CastPlacementMode.Fullscreen)
+                sizeButton.IsChecked = true;
             OutboundAudioCheck.IsChecked = settings.Audio;
         }
         finally { _outboundRendering = false; }
@@ -1931,19 +2293,53 @@ public partial class MainWindow : Window, IPairingPrompt
         Volatile.Write(ref _outboundCastSettings, next);
         RenderOutboundCastSettings(next);
         if (_outboundCastId is { } id && _meshSession?.State == MeshSessionState.Connected)
-            _ = _meshSession.SendAsync(new CastSettingsMessage(id, next));
+        {
+            var receiverMonitors = _outboundReceiverMonitors;
+            var outbound = receiverMonitors is { Count: > 0 }
+                ? next with { Monitors = receiverMonitors,
+                    Placement = next.Placement with
+                    {
+                        MonitorId = _outboundReceiverMonitorId ?? receiverMonitors[0].Id
+                    } }
+                : next;
+            _ = _meshSession.SendAsync(new CastSettingsMessage(id, outbound));
+        }
+        if (_googleCastRouteId != null && !_googleCastStopping)
+        {
+            _googleCastSettingsVersion++;
+            _googleCastSettingsTimer.Stop();
+            if (_googleCastMirror != null && !_googleCastReconfiguring)
+                _googleCastSettingsTimer.Start();
+        }
     }
 
-    private void OutboundQualityChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void OutboundQualityChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_outboundRendering && OutboundQualityLabel != null)
-            UpdateOutboundCastSettings(s => s with { Quality = (int)e.NewValue });
+        if (!_outboundRendering && OutboundQualitySelect?.SelectedIndex >= 0)
+            UpdateOutboundCastSettings(s => s with { Quality = CastQualityTier.Values[OutboundQualitySelect.SelectedIndex] });
     }
 
     private void OutboundMonitorChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_outboundRendering && OutboundMonitorSelect?.SelectedItem is ComboBoxItem { Tag: string id })
             UpdateOutboundCastSettings(s => s with { Placement = s.Placement with { MonitorId = id } });
+    }
+
+    private void OutboundViewSizeChanged(object sender, RoutedEventArgs e)
+    {
+        if (_outboundRendering || OutboundFull == null) return;
+        if (sender is RadioButton { Tag: string receiverMonitorId })
+            _outboundReceiverMonitorId = receiverMonitorId;
+        UpdateOutboundCastSettings(s => s with { Placement = sender switch
+        {
+            RadioButton button when button == OutboundInApp => CastWindowSize.Window(s.Placement, CastWindowSize.InApp),
+            RadioButton button when button == OutboundAll => s.Placement with { Mode = CastPlacementMode.AllMonitors },
+            RadioButton button when button == OutboundFull || button.Tag is string =>
+                s.Placement with { Mode = CastPlacementMode.Fullscreen },
+            RadioButton button when button == OutboundHalf => CastWindowSize.Window(s.Placement, CastWindowSize.Half),
+            RadioButton button when button == OutboundQuarter => CastWindowSize.Window(s.Placement, CastWindowSize.Quarter),
+            _ => CastWindowSize.Window(s.Placement, 0)
+        } });
     }
 
     private void OutboundAudioChanged(object sender, RoutedEventArgs e)
@@ -1957,13 +2353,285 @@ public partial class MainWindow : Window, IPairingPrompt
         if (_popup != null) RefreshCastSection();
     }
 
+    private int CastDirection(string? peerUuid) => peerUuid != null && _castDirections.TryGetValue(peerUuid, out var mode)
+        ? mode : 1;
+
+    private bool IsPeerSharingScreen(string peerUuid) =>
+        _castSession?.PeerUuid == peerUuid ||
+        _pendingInboundCast is { } pending && pending.PeerUuid == peerUuid &&
+        ReferenceEquals(pending.Session, _meshSession);
+
+    private void CastDirectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_renderingCastDirection || _openPeerUuid == null || CastDirectionSelect.SelectedIndex < 0) return;
+        var mode = CastDirectionSelect.SelectedIndex;
+        _castDirections[_openPeerUuid] = mode;
+        if (mode != 2) CastTechnologySelect.SelectedIndex = 0;
+        if (mode == 0 && _castSession?.PeerUuid == _openPeerUuid && _castSession is { } incoming)
+        {
+            if (_meshSession != null && _meshPeerUuid == incoming.PeerUuid)
+                _pendingInboundCast = (new CastStartMessage(incoming.CastId), incoming.PeerUuid,
+                    _meshPeerName ?? incoming.PeerUuid, _meshSession);
+            EndCast(incoming.CastId, "Reception was turned off.");
+        }
+        if (mode == 1 && _pendingInboundCast is { } pending && pending.PeerUuid == _openPeerUuid)
+            OnCastStartReceived(pending.Message, pending.PeerUuid, pending.PeerName, pending.Session);
+        if (mode != 2 && _outboundCastId != null && _meshPeerUuid == _openPeerUuid)
+            StopOutboundCast("Casting was turned off.");
+        if (mode != 2 && _googleCastTargetUuid == _openPeerUuid && _googleCastRouteId != null)
+            _ = StopGoogleCastMirrorAsync();
+        RefreshCastSection();
+    }
+
     private void StartCastButton_Click(object sender, RoutedEventArgs e)
     {
         if (_castSession != null) { _castSession.Window.ResumeViewing(_castSession.Settings); return; }
         if (_outboundCastId != null) { StopOutboundCast("Stopped on this PC."); return; }
+        if (_googleCastRouteId != null) { _ = StopGoogleCastMirrorAsync(); return; }
+        if (CastTechnologySelect.SelectedIndex == 1)
+        {
+            var castRow = _deviceRows.FirstOrDefault(r => r.Uuid == _openPeerUuid);
+            if (castRow?.GoogleCastRouteId is { } routeId && _castDiscovered.TryGetValue(routeId, out var route))
+                _googleCastStartTask = StartGoogleCastMirrorAsync(castRow, route);
+            return;
+        }
+        if (CastTechnologySelect.SelectedIndex == 2)
+        {
+            OpenChromeForCast();
+            return;
+        }
         var row = _deviceRows.FirstOrDefault(r => r.Uuid == _openPeerUuid);
         if (row?.SupportsCast == true && row.SupportsJpeg && row.IsConnectedNow)
             StartOutboundCast(row);
+    }
+
+    private async Task StartGoogleCastMirrorAsync(DeviceRow row, DiscoveredDevice route)
+    {
+        if (_castSession != null || _outboundCastId != null || _googleCastRouteId != null)
+        {
+            ShowToast("Stop the current cast first.");
+            return;
+        }
+        var launch = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        _googleCastLaunch = launch;
+        _googleCastRoute = route;
+        _googleCastRouteId = route.Uuid;
+        _googleCastTargetUuid = row.Uuid;
+        _googleCastConfirmed = false;
+        _googleCastError = null;
+        _googleCastStartedAt = DateTimeOffset.UtcNow;
+        RebuildDeviceRows();
+        RefreshCastSection();
+        try
+        {
+            var settings = _outboundCastSettings ?? DefaultOutboundCastSettings();
+            var mirror = await GoogleCastMirror.StartAsync(route, settings, launch.Token);
+            if (launch.IsCancellationRequested)
+            {
+                await mirror.DisposeAsync();
+                return;
+            }
+            _googleCastMirror = mirror;
+            _googleCastAppliedSettings = settings;
+            WatchGoogleCastFaults(mirror);
+            _googleCastStatsTimer.Start();
+            RefreshCastSection();
+        }
+        catch (OperationCanceledException) when (launch.IsCancellationRequested) { }
+        catch (Exception ex) { _googleCastError = "Google Cast failed: " + ex.Message; }
+        finally
+        {
+            if (ReferenceEquals(_googleCastLaunch, launch)) _googleCastLaunch = null;
+            launch.Dispose();
+            if (_googleCastMirror == null && !_googleCastStopping)
+            {
+                _googleCastRouteId = null;
+                _googleCastRoute = null;
+                _googleCastTargetUuid = null;
+                RebuildDeviceRows();
+                RefreshCastSection();
+            }
+        }
+    }
+
+    private void WatchGoogleCastFaults(MirroringSession mirror) =>
+        mirror.Faulted += reason => Dispatcher.InvokeAsync(() =>
+        {
+            if (!ReferenceEquals(_googleCastMirror, mirror)) return;
+            DebugLog.Write("Google Cast stopped: " + reason);
+            _ = StopGoogleCastMirrorAsync("Google Cast stopped: " + reason);
+        });
+
+    private async Task ReconfigureGoogleCastAsync()
+    {
+        var old = _googleCastMirror;
+        var route = _googleCastRoute;
+        if (old == null || route == null) return;
+
+        var version = _googleCastSettingsVersion;
+        _googleCastReconfiguring = true;
+        try
+        {
+            var settings = _outboundCastSettings ?? DefaultOutboundCastSettings();
+            if (_googleCastAppliedSettings is { } applied &&
+                settings.Quality == applied.Quality && settings.Audio == applied.Audio &&
+                settings.Placement.MonitorId != applied.Placement.MonitorId)
+            {
+                var display = DisplayEnumerator.Enumerate()
+                    .FirstOrDefault(d => d.Name == settings.Placement.MonitorId);
+                if (display != null)
+                {
+                    try
+                    {
+                        if (await old.TrySwitchDisplayAsync(display))
+                        {
+                            _googleCastAppliedSettings = settings;
+                            RefreshCastSection();
+                            return;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _googleCastError = "Could not switch screen: " + ex.Message;
+                        RefreshCastSection();
+                        return;
+                    }
+                }
+            }
+
+            _googleCastStatsTimer.Stop();
+            _googleCastMirror = null;
+            _googleCastConfirmed = false;
+            RebuildDeviceRows();
+            RefreshCastSection();
+            await old.DisposeAsync();
+            if (_googleCastStopping) return;
+
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+            _googleCastReconfigureCancel = cancel;
+            // The Cast receiver can briefly reject a new launch while its previous
+            // mirroring app is still shutting down.
+            await Task.Delay(900, cancel.Token);
+            MirroringSession next;
+            try { next = await GoogleCastMirror.StartAsync(route, settings, cancel.Token); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("SYSTEM_ERROR", StringComparison.Ordinal))
+            {
+                await Task.Delay(1400, cancel.Token);
+                next = await GoogleCastMirror.StartAsync(route, settings, cancel.Token);
+            }
+            if (_googleCastStopping)
+            {
+                await next.DisposeAsync();
+                return;
+            }
+            _googleCastMirror = next;
+            _googleCastAppliedSettings = settings;
+            WatchGoogleCastFaults(next);
+            _googleCastStartedAt = DateTimeOffset.UtcNow;
+            _googleCastStatsTimer.Start();
+        }
+        catch (OperationCanceledException) when (_googleCastStopping) { }
+        catch (Exception ex)
+        {
+            if (!_googleCastStopping)
+            {
+                _googleCastError = "Could not apply cast settings: " + ex.Message;
+                _googleCastRouteId = null;
+                _googleCastRoute = null;
+                _googleCastTargetUuid = null;
+            }
+        }
+        finally
+        {
+            _googleCastReconfigureCancel = null;
+            _googleCastReconfiguring = false;
+            RebuildDeviceRows();
+            RefreshCastSection();
+            if (!_googleCastStopping && _googleCastMirror != null && version != _googleCastSettingsVersion)
+                _googleCastSettingsTimer.Start();
+        }
+    }
+
+    private async Task StopGoogleCastMirrorAsync(string? failure = null)
+    {
+        if (_googleCastStopping || _googleCastRouteId == null) return;
+        _googleCastStopping = true;
+        _googleCastStatsTimer.Stop();
+        _googleCastSettingsTimer.Stop();
+        _googleCastLaunch?.Cancel();
+        _googleCastReconfigureCancel?.Cancel();
+        RefreshCastSection();
+        try
+        {
+            if (_googleCastStartTask is { } starting) await starting;
+            if (_googleCastReconfigureTask is { } reconfiguring) await reconfiguring;
+            _googleCastStartTask = null;
+            _googleCastReconfigureTask = null;
+            var mirror = _googleCastMirror;
+            _googleCastMirror = null;
+            if (mirror != null) await mirror.DisposeAsync();
+        }
+        catch (Exception ex) { failure = "Could not stop Google Cast: " + ex.Message; }
+        finally
+        {
+            _googleCastRouteId = null;
+            _googleCastRoute = null;
+            _googleCastTargetUuid = null;
+            _googleCastConfirmed = false;
+            _googleCastStopping = false;
+            _googleCastError = failure;
+            RebuildDeviceRows();
+            RefreshCastSection();
+        }
+    }
+
+    private void GoogleCastStatsTick(object? sender, EventArgs e)
+    {
+        var mirror = _googleCastMirror;
+        if (mirror == null) return;
+        var stats = mirror.Snapshot();
+        if (stats.ReceiverAcknowledged && !_googleCastConfirmed)
+        {
+            _googleCastConfirmed = true;
+            RebuildDeviceRows();
+            ShowToast("Sharing this PC's screen with " + mirror.Device.FriendlyName + ".");
+        }
+        if (!stats.ReceiverAcknowledged && DateTimeOffset.UtcNow - _googleCastStartedAt > TimeSpan.FromSeconds(15))
+        {
+            _ = StopGoogleCastMirrorAsync("The TV did not confirm the screen stream.");
+            return;
+        }
+        if (_openPeerUuid == _googleCastTargetUuid && CastTechnologySelect.SelectedIndex == 1)
+            RefreshCastSection();
+    }
+
+    private static string? FindChrome()
+    {
+        return new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                "Google", "Chrome", "Application", "chrome.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                "Google", "Chrome", "Application", "chrome.exe")
+        }.FirstOrDefault(File.Exists);
+    }
+
+    private void OpenChromeForCast()
+    {
+        var chrome = FindChrome();
+        if (chrome == null)
+        {
+            ShowToast("Google Chrome is not installed. Install it to cast this PC screen to a Google Cast TV.");
+            return;
+        }
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(chrome, "--new-window chrome://newtab")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex) { ShowToast("Could not open Chrome: " + ex.Message); }
     }
 
     /// <summary>A control on this PC moved: apply the whole record here — this device decides
@@ -1971,24 +2639,58 @@ public partial class MainWindow : Window, IPairingPrompt
     private void SendCastSettings(Func<CastSettings, CastSettings> change)
     {
         var cast = _castSession;
-        if (cast == null) return;
+        if (cast == null)
+        {
+            if (_openPeerUuid is { } peer && CastDirection(peer) == 1)
+            {
+                var draft = change(ReceiveCastDraft(peer));
+                var monitors = CastMonitors.Current();
+                _receiveCastDrafts[peer] = draft with
+                {
+                    Placement = CastSettings.CorrectPlacement(draft.Placement, monitors),
+                    Monitors = monitors
+                };
+                RefreshCastSection();
+            }
+            return;
+        }
+        var previousPlacement = cast.Settings.Placement;
         var applied = cast.Apply(change(cast.Settings));
+        _receiveCastDrafts[cast.PeerUuid] = applied;
         RefreshCastSection();
+        RaiseInlineViewer(previousPlacement, applied.Placement, cast.PeerUuid);
         var session = _meshSession;
         if (session != null && _meshPeerUuid == cast.PeerUuid)
             _ = session.SendAsync(new CastSettingsMessage(cast.CastId, applied));
     }
 
+    private void RaiseInlineViewer(CastPlacement previous, CastPlacement current, string peerUuid)
+    {
+        // The receiving device owns navigation. A sender's placement change only updates
+        // the viewer when its page is already open; it never steals focus or changes tabs.
+    }
+
     /// <summary>The peer wants to put its screen on this PC. The devices are already paired and
     /// connected and Android has already made the person confirm the capture, so this does not
     /// ask again: it opens the media listener and answers with the port and one-time token the
-    /// sender needs (see the design document). Any cast already running is ended first — one at
-    /// a time, like the session itself.</summary>
+    /// sender needs (see the design document). A current outbound cast blocks reception;
+    /// an older inbound cast is replaced.</summary>
     private void OnCastStartReceived(CastStartMessage message, string peerUuid, string peerName, MeshSession session)
     {
         if (!ReferenceEquals(session, _meshSession) || peerUuid != _meshPeerUuid) return;
         if (string.IsNullOrWhiteSpace(message.CastId)) return;
-        if (_outboundCastId != null) StopOutboundCast("Another cast started.");
+        if (CastDirection(peerUuid) != 1)
+        {
+            _pendingInboundCast = (message, peerUuid, peerName, session);
+            RebuildDeviceRows();
+            RefreshCastSection();
+            return;
+        }
+        if (_outboundCastId != null || _googleCastRouteId != null)
+        {
+            _ = session.SendAsync(new CastStopMessage(message.CastId, "Stop the current cast before receiving another screen."));
+            return;
+        }
         if (_castSession?.CastId == message.CastId) return;
         EndCast(_castSession?.CastId, "Another cast started.");
 
@@ -1998,8 +2700,10 @@ public partial class MainWindow : Window, IPairingPrompt
             _ = session.SendAsync(new CastStopMessage(message.CastId, "This device is not paired any more."));
             return;
         }
+        _pendingInboundCast = null;
 
         var cast = CastSession.Create(message.CastId, peerUuid, peerName, fingerprint, _identity);
+        _receiveCastDrafts[peerUuid] = cast.Apply(ReceiveCastDraft(peerUuid));
         cast.SettingsCorrected += settings => Dispatcher.InvokeAsync(() =>
         {
             RefreshCastSection();
@@ -2010,12 +2714,21 @@ public partial class MainWindow : Window, IPairingPrompt
         {
             if (_castSession?.CastId != message.CastId) return;
             _castSession = null;
+            CastInlineImage.Source = null;
+            RebuildDeviceRows();
             RefreshCastSection();
             if (_meshPeerUuid == peerUuid && _meshSession is { } active)
                 _ = active.SendAsync(new CastStopMessage(message.CastId, reason));
         });
 
         cast.Window.SettingsChanged += SendCastSettings;
+        cast.Window.PictureChanged += source =>
+        {
+            if (_castSession != cast) return;
+            var frameAvailabilityChanged = (CastInlineImage.Source == null) != (source == null);
+            CastInlineImage.Source = source;
+            if (frameAvailabilityChanged) RefreshCastSection();
+        };
         cast.Window.ViewingChanged += () => Dispatcher.InvokeAsync(() =>
         {
             if (_castSession != cast) return;
@@ -2029,7 +2742,9 @@ public partial class MainWindow : Window, IPairingPrompt
             ShowToast(reason);
         });
         _castSession = cast;
+        CastInlineImage.Source = null;
         cast.Start();
+        RebuildDeviceRows();
         RefreshCastSection();
         _ = session.SendAsync(new CastReadyMessage(message.CastId, cast.Port, cast.Token));
         // The monitor list is this device's to tell, so the phone can offer it right away.
@@ -2041,20 +2756,41 @@ public partial class MainWindow : Window, IPairingPrompt
         if (!ReferenceEquals(session, _meshSession)) return;
         if (_outboundCastId == message.CastId && _outboundCastSettings is { } outbound)
         {
-            // The receiver's initial placeholder has only its own "screen"; it is not the
-            // sender's monitor list. Subsequent records carry our source monitors.
-            if (message.Settings.Monitors.Select(m => m.Id)
-                .SequenceEqual(outbound.Monitors.Select(m => m.Id)))
+            _outboundReceiverMonitors = message.Settings.Monitors;
+            _outboundReceiverMonitorId = message.Settings.Placement.MonitorId;
+            // A receiver advertises its own displays. Keep our source monitor list while
+            // accepting picture, sound and receiver-window changes from that device.
+            var accepted = outbound with
             {
-                Volatile.Write(ref _outboundCastSettings, message.Settings);
-                RefreshCastSection();
-            }
+                Quality = message.Settings.Quality,
+                Audio = message.Settings.Audio,
+                Placement = outbound.Placement with
+                {
+                    Mode = message.Settings.Placement.Mode,
+                    Width = message.Settings.Placement.Width,
+                    Height = message.Settings.Placement.Height
+                }
+            };
+            Volatile.Write(ref _outboundCastSettings, accepted);
+            RefreshCastSection();
             return;
         }
         var cast = _castSession;
         if (cast == null || cast.CastId != message.CastId) return; // a cast that already ended
-        cast.Apply(message.Settings);
+        var sameReceiverMonitors = message.Settings.Monitors.Select(m => m.Id)
+            .SequenceEqual(cast.Settings.Monitors.Select(m => m.Id));
+        var requested = sameReceiverMonitors ? message.Settings : cast.Settings with
+        {
+            Quality = message.Settings.Quality,
+            Audio = message.Settings.Audio
+        };
+        var previousPlacement = cast.Settings.Placement;
+        var applied = cast.Apply(requested);
+        _receiveCastDrafts[cast.PeerUuid] = applied;
+        if (!sameReceiverMonitors && _meshPeerUuid == cast.PeerUuid && _meshSession is { } activeSession)
+            _ = activeSession.SendAsync(new CastSettingsMessage(message.CastId, applied));
         RefreshCastSection();
+        RaiseInlineViewer(previousPlacement, applied.Placement, cast.PeerUuid);
     }
 
     /// <summary>Ends the cast with this id, if it is the one running. Used by a stop from the
@@ -2064,8 +2800,10 @@ public partial class MainWindow : Window, IPairingPrompt
         var cast = _castSession;
         if (cast == null || (castId != null && cast.CastId != castId)) return;
         _castSession = null;
+        CastInlineImage.Source = null;
         cast.Window.ShowState(reason);
         cast.Dispose();
+        RebuildDeviceRows();
         RefreshCastSection();
     }
 
@@ -2345,6 +3083,11 @@ public partial class MainWindow : Window, IPairingPrompt
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _googleCastStatsTimer.Stop();
+        _googleCastSettingsTimer.Stop();
+        _googleCastLaunch?.Cancel();
+        _googleCastReconfigureCancel?.Cancel();
+        if (_googleCastMirror is { } mirror) _ = mirror.DisposeAsync();
         _castSession?.Dispose();
         _castSession = null;
         NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
