@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -1563,8 +1564,10 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
         googleStreamHost = host
         googleScreenAudioError = ""
         refreshCastControls()
-        googleScreenConsentLauncher.launch(
-            getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        googleScreenConsentLauncher.launch(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+            manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        else manager.createScreenCaptureIntent())
     }
 
     private fun beginGoogleScreenCapture(target: String, consent: Intent) {
@@ -1665,6 +1668,7 @@ class MainActivity : AppCompatActivity(), PairingPrompt {
 
     internal fun stopGoogleScreenCast(reason: String = "") {
         if (googleStreamTarget == null) return
+        DebugLog.write("Google Cast stopped: ${reason.ifBlank { "requested by user" }}")
         googleStreamTarget = null
         googleStreamHost = null
         googleStreamCaster?.stop()

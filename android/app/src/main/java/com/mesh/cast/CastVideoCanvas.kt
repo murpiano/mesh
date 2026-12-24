@@ -7,12 +7,12 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlin.math.min
 
 /** GPU-only copy from the projection surface to the encoder. It keeps the captured image's
  * proportions inside a 16:9 video frame and rotates it without changing Android's UI. */
@@ -64,11 +64,19 @@ internal class CastVideoCanvas(
     }
 
     fun resizeSource(width: Int, height: Int) {
-        handler.post {
+        val resize = {
             sourceW = width
             sourceH = height
+            lastTimestamp = 0L
             surfaceTexture?.setDefaultBufferSize(width, height)
         }
+        if (Looper.myLooper() == thread.looper) {
+            resize()
+            return
+        }
+        val done = CountDownLatch(1)
+        check(handler.post { try { resize() } finally { done.countDown() } })
+        check(done.await(2, TimeUnit.SECONDS)) { "Cast video canvas resize timed out" }
     }
 
     fun rotate(turns: Int) { handler.post { this.turns = turns and 3 } }
@@ -151,15 +159,15 @@ internal class CastVideoCanvas(
         val capture = surfaceTexture ?: return
         capture.updateTexImage() // newest frame wins; do not queue stale video frames
         val timestamp = capture.timestamp
-        if (timestamp <= lastTimestamp || timestamp - lastTimestamp < 30_000_000L) return
+        // Keep the receiver's 30 fps offer and the canvas rate in sync.
+        val minimumFrameNs = 30_000_000L
+        if (timestamp <= lastTimestamp || timestamp - lastTimestamp < minimumFrameNs) return
         lastTimestamp = timestamp
         capture.getTransformMatrix(matrix)
         val rotated = turns and 1 != 0
         val contentW = if (rotated) sourceH else sourceW
         val contentH = if (rotated) sourceW else sourceH
-        val factor = min(width.toFloat() / contentW, height.toFloat() / contentH)
-        val x = contentW * factor / width
-        val y = contentH * factor / height
+        val (x, y) = CastCanvasFit.insideSafeArea(width, height, contentW, contentH)
         vertices.clear()
         vertices.put(floatArrayOf(-x, -y, x, -y, -x, y, x, y)).position(0)
         uv.clear()

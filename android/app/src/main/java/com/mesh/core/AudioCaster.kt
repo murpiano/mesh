@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
+import android.media.AudioTimestamp
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -30,7 +31,8 @@ import kotlinx.coroutines.launch
 class AudioCaster(
     private val projection: MediaProjection,
     private val channel: CastFrameWriter,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val castCaptureTime: Boolean = false
 ) {
     private var record: AudioRecord? = null
     private var codec: MediaCodec? = null
@@ -107,52 +109,78 @@ class AudioCaster(
     private suspend fun pumpAudio(recorder: AudioRecord, encoder: MediaCodec) {
         val pcm = ByteArray(READ_SIZE_BYTES)
         val info = MediaCodec.BufferInfo()
-        val startedAt = System.nanoTime()
+        val clock = AudioPcmClock(SAMPLE_RATE, CHANNELS * 2)
+        val recorderTimestamp = AudioTimestamp()
+        var captureStartUs: Long? = null
+        var peakPcm = 0
+        var measuredAtNs = System.nanoTime()
         while (currentCoroutineContext().isActive) {
-            val read = recorder.read(pcm, 0, pcm.size)
+            val read = recorder.read(pcm, 0, pcm.size, AudioRecord.READ_BLOCKING)
             if (read < 0 && currentCoroutineContext().isActive)
                 throw java.io.IOException("Audio recorder returned error $read.")
             if (read > 0) {
-                val index = encoder.dequeueInputBuffer(TIMEOUT_US)
-                if (index >= 0) {
-                    val buffer = encoder.getInputBuffer(index)
-                    buffer?.clear()
-                    buffer?.put(pcm, 0, read)
-                    val timestampUs = (System.nanoTime() - startedAt) / 1_000
-                    encoder.queueInputBuffer(index, 0, read, timestampUs, 0)
+                if (castCaptureTime) {
+                    for (sample in 0 until read - 1 step 2) {
+                        val value = ((pcm[sample].toInt() and 0xff) or
+                            (pcm[sample + 1].toInt() shl 8)).toShort().toInt()
+                        peakPcm = maxOf(peakPcm, kotlin.math.abs(value))
+                    }
+                    val nowNs = System.nanoTime()
+                    if (nowNs - measuredAtNs >= 5_000_000_000L) {
+                        DebugLog.write("AudioCaster: captured PCM peak=$peakPcm")
+                        peakPcm = 0
+                        measuredAtNs = nowNs
+                    }
                 }
+                if (castCaptureTime && captureStartUs == null) {
+                    val readEndUs = System.nanoTime() / 1_000L
+                    val status = recorder.getTimestamp(recorderTimestamp, AudioTimestamp.TIMEBASE_MONOTONIC)
+                    captureStartUs = audioCaptureStartUs(SAMPLE_RATE, read.toLong() / (CHANNELS * 2),
+                        readEndUs, recorderTimestamp.framePosition.takeIf { status == AudioRecord.SUCCESS },
+                        (recorderTimestamp.nanoTime / 1_000L).takeIf { status == AudioRecord.SUCCESS })
+                }
+                var index = encoder.dequeueInputBuffer(TIMEOUT_US)
+                while (index < 0 && currentCoroutineContext().isActive) {
+                    // Dropping a captured PCM block creates a crackle even when the network
+                    // continues sending AAC at the expected frame rate.
+                    drainEncoded(encoder, info)
+                    index = encoder.dequeueInputBuffer(TIMEOUT_US)
+                }
+                if (!currentCoroutineContext().isActive) return
+                val buffer = requireNotNull(encoder.getInputBuffer(index))
+                buffer.clear()
+                buffer.put(pcm, 0, read)
+                encoder.queueInputBuffer(index, 0, read, clock.advance(read) + (captureStartUs ?: 0L), 0)
             }
-            while (true) {
-                val index = try {
-                    encoder.dequeueOutputBuffer(info, 0)
-                } catch (e: IllegalStateException) {
-                    if (currentCoroutineContext().isActive) throw e
-                    return // released under us by stop()
-                }
-                if (index < 0) break
-                val buffer = encoder.getOutputBuffer(index)
-                if (buffer == null) {
-                    encoder.releaseOutputBuffer(index, false)
-                    continue
-                }
-                val payload = ByteArray(info.size)
-                buffer.position(info.offset)
-                buffer.get(payload)
-                encoder.releaseOutputBuffer(index, false)
+            drainEncoded(encoder, info)
+        }
+    }
 
-                val type = if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                    CastFrameType.AUDIO_CONFIG
-                } else {
-                    CastFrameType.AUDIO_DATA
-                }
-                try {
-                    channel.writeFrame(CastFrame(type, info.presentationTimeUs, payload))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    return // the media plane died; the video pump reports it
-                }
+    private suspend fun drainEncoded(encoder: MediaCodec, info: MediaCodec.BufferInfo) {
+        while (currentCoroutineContext().isActive) {
+            val index = try {
+                encoder.dequeueOutputBuffer(info, 0)
+            } catch (e: IllegalStateException) {
+                if (currentCoroutineContext().isActive) throw e
+                return // released under us by stop()
             }
+            if (index < 0) break
+            val buffer = encoder.getOutputBuffer(index)
+            if (buffer == null) {
+                encoder.releaseOutputBuffer(index, false)
+                continue
+            }
+            val payload = ByteArray(info.size)
+            buffer.position(info.offset)
+            buffer.get(payload)
+            encoder.releaseOutputBuffer(index, false)
+
+            val type = if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
+                CastFrameType.AUDIO_CONFIG
+            } else {
+                CastFrameType.AUDIO_DATA
+            }
+            channel.writeFrame(CastFrame(type, info.presentationTimeUs, payload))
         }
     }
 

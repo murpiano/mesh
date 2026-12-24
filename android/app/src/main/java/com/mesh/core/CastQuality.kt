@@ -10,7 +10,7 @@ data class CastProfile(
 )
 
 /**
- * One of the four user-visible resolution tiers turned into encoder settings.
+ * One of the five user-visible resolution tiers turned into encoder settings.
  */
 object CastQuality {
     /** Bound network load while allowing detailed phone screens and motion on a local LAN. */

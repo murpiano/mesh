@@ -34,6 +34,24 @@
     </Setter.Value>
    </Setter>
   </Style>
+  <Style x:Key="SharedMenuItem" TargetType="MenuItem">
+   <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="MenuItem">
+      <Border x:Name="Chrome" Background="{DynamicResource BgCard}" Padding="12,7" MinWidth="108">
+       <ContentPresenter ContentSource="Header"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsHighlighted" Value="True">
+        <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BgHover}"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
  </UserControl.Resources>
  <Grid Margin="0">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
@@ -41,8 +59,9 @@
           BorderThickness="0,0,0,1" Padding="16,6">
    <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <TextBlock x:Name="LocalFolderName" Text="../mesh-device" FontSize="14"
-               Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
+    <Button x:Name="LocalFolderButton" Content="../mesh-device" FontSize="14" HorizontalAlignment="Left"
+            Style="{StaticResource TextButton}" Focusable="True" Cursor="Hand"
+            ToolTip="Open shared folder in File Explorer" Click="OpenLocalFolder_Click"/>
     <ToggleButton x:Name="ShareButton" Grid.Column="1" Content="Share" Height="32"
       Style="{StaticResource SharedSwitch}" Click="ShareButton_Click"/>
    </Grid>

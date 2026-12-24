@@ -15,6 +15,7 @@
                     <ComboBoxItem Content="360p"/>
                     <ComboBoxItem Content="720p"/>
                     <ComboBoxItem Content="1080p"/>
+                    <ComboBoxItem Content="1440p"/>
                 </ComboBox>
             </StackPanel>
             <CheckBox x:Name="AudioCheck" Grid.Column="1" Content="Sound"
