@@ -3,12 +3,15 @@ package com.mesh.ui
 import android.Manifest
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.ComponentName
 import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.FileObserver
+import android.os.StrictMode
+import android.provider.DocumentsContract
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -51,8 +54,10 @@ class ExplorerFragment : Fragment(R.layout.fragment_explorer) {
         super.onViewCreated(view, state)
         folder = state?.getString("folder").orEmpty()
         val peerUuid = requireArguments().getString("peerUuid").orEmpty()
-        view.findViewById<TextView>(R.id.localFolderName).text =
-            "../" + SharedFolder.folderName((requireActivity() as MainActivity).deviceName)
+        view.findViewById<TextView>(R.id.localFolderName).apply {
+            text = "../" + SharedFolder.folderName((requireActivity() as MainActivity).deviceName)
+            setOnClickListener { openLocalFolder() }
+        }
         val shareButton = view.findViewById<Switch>(R.id.shareFolderButton)
         fun updateShareButton() {
             shareButton.isChecked = (requireActivity() as MainActivity).sharingEnabled(peerUuid)
@@ -86,9 +91,13 @@ class ExplorerFragment : Fragment(R.layout.fragment_explorer) {
             if (hasParent() && position == 0) return@setOnItemLongClickListener true
             val entry = entries[position - if (hasParent()) 1 else 0]
             AlertDialog.Builder(requireContext(), R.style.DarkAlertDialog)
-                .setTitle(entry.name).setItems(arrayOf("Rename", "Delete")) { _, choice ->
-                    if (choice == 0) rename(entry) else delete(entry)
-                }.show()
+                .setTitle(entry.name).setItems(arrayOf("Rename", "Delete", "Delete all")) { _, choice ->
+                    when (choice) {
+                        0 -> rename(entry)
+                        1 -> delete(entry)
+                        else -> confirmDeleteAll()
+                    }
+                }.setNegativeButton("Close", null).show()
             true
         }
     }
@@ -110,6 +119,43 @@ class ExplorerFragment : Fragment(R.layout.fragment_explorer) {
         super.onDestroyView()
     }
     private fun hasParent() = root?.let { folder != it.path && folder.startsWith(it.path + File.separator) } == true
+    private fun openLocalFolder() {
+        val localRoot = root ?: run {
+            Toast.makeText(requireContext(), "Allow file access to open Shared.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val selected = File(folder).takeIf {
+            it.path == localRoot.path || it.path.startsWith(localRoot.path + File.separator)
+        } ?: localRoot
+        try {
+            // Xiaomi's stock File Manager accepts the selected folder as a file URI.
+            val ordinaryManager = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(Uri.fromFile(selected), "resource/folder")
+                .setComponent(ComponentName("com.mi.android.globalFileexplorer",
+                    "com.android.fileexplorer.FileExplorerTabActivity"))
+            val previousPolicy = StrictMode.getVmPolicy()
+            val opened = try {
+                StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build())
+                try { startActivity(ordinaryManager); true }
+                catch (_: ActivityNotFoundException) { false }
+            } finally { StrictMode.setVmPolicy(previousPolicy) }
+            if (!opened) {
+                val relativePath = selected.path.removePrefix(localRoot.path)
+                    .trimStart(File.separatorChar)
+                val documentId = "primary:${localRoot.name}" +
+                    (if (relativePath.isEmpty()) "" else "/$relativePath")
+                val uri = DocumentsContract.buildDocumentUri(
+                    "com.android.externalstorage.documents", documentId)
+                startActivity(Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+                    .setPackage("com.google.android.documentsui"))
+            }
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(requireContext(), "Нет проводника для открытия папки", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(requireContext(), e.message ?: "Не удалось открыть папку", Toast.LENGTH_SHORT).show()
+        }
+    }
     private fun openFile(entry: ExplorerEntry) {
         try {
             val uri = FileProvider.getUriForFile(requireContext(), "${requireContext().packageName}.files", File(entry.path))
@@ -231,5 +277,42 @@ class ExplorerFragment : Fragment(R.layout.fragment_explorer) {
                     }
                 }
             }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun confirmDeleteAll() {
+        val localRoot = root ?: return
+        val localEndpoint = endpoint ?: return
+        val targetFolder = folder.takeIf { it == localRoot.path || it.startsWith(localRoot.path + File.separator) } ?: return
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val items = ExplorerFiles.list(localEndpoint, targetFolder).entries
+                if (items.isEmpty()) {
+                    Toast.makeText(requireContext(), "Shared folder is already empty.", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                AlertDialog.Builder(requireContext(), R.style.DarkAlertDialog)
+                    .setTitle("Delete all?")
+                    .setMessage("Delete ${items.size} ${if (items.size == 1) "item" else "items"} in ${File(targetFolder).name} and its contents? This cannot be undone.")
+                    .setPositiveButton("Delete all") { _, _ ->
+                        viewLifecycleOwner.lifecycleScope.launch {
+                            var deleted = 0
+                            try {
+                                for (item in items) {
+                                    localEndpoint.request(ExplorerPacket(op = ExplorerOp.DELETE, path = item.path,
+                                        size = if (item.directory) 1 else 0, version = item.version))
+                                    deleted++
+                                }
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) {
+                                Toast.makeText(requireContext(), "Deleted $deleted of ${items.size} items. ${e.message ?: "Delete failed."}", Toast.LENGTH_LONG).show()
+                            }
+                            refresh()
+                        }
+                    }.setNegativeButton("Cancel", null).show()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                Toast.makeText(requireContext(), e.message ?: "Cannot open Shared.", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 }

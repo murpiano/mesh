@@ -1,5 +1,6 @@
 package com.mesh.core
 
+import com.mesh.cast.GoogleCastProfile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,7 +21,7 @@ class CastQualityTest {
 
     @Test
     fun `1080p caps portrait screen at full frame rate`() {
-        val profile = CastQuality.profileFor(100, screenWidth, screenHeight)
+        val profile = CastQuality.profileFor(75, screenWidth, screenHeight)
 
         assertEquals(60, profile.frameRate)
         assertEquals(screenWidth, profile.width)
@@ -29,11 +30,11 @@ class CastQualityTest {
     }
 
     @Test
-    fun `four selectable presets use increasing resolution caps`() {
-        assertEquals(listOf("144p", "360p", "720p", "1080p"), CastQualityTier.labels.toList())
-        assertEquals(listOf(144, 360, 720, 1080), CastQualityTier.values.map {
-            minOf(CastQuality.profileFor(it, screenWidth, screenHeight).width,
-                CastQuality.profileFor(it, screenWidth, screenHeight).height)
+    fun `five selectable presets use increasing resolution caps`() {
+        assertEquals(listOf("144p", "360p", "720p", "1080p", "1440p"), CastQualityTier.labels.toList())
+        assertEquals(listOf(144, 360, 720, 1080, 1440), CastQualityTier.values.map {
+            minOf(CastQuality.profileFor(it, 1600, 3600).width,
+                CastQuality.profileFor(it, 1600, 3600).height)
         })
     }
 
@@ -71,6 +72,15 @@ class CastQualityTest {
     fun `small preset retains a useful compression budget`() {
         val profile = CastQuality.profileFor(0, screenWidth, screenHeight)
         assertTrue("144p motion budget too small", profile.bitrate >= CastQuality.MIN_BITRATE)
+    }
+
+    @Test
+    fun `Google Cast screen offers a receiver safe frame rate`() {
+        assertEquals(30, GoogleCastProfile.forQuality(0).frameRate)
+        assertEquals(30, GoogleCastProfile.forQuality(25).frameRate)
+        assertEquals(30, GoogleCastProfile.forQuality(50).frameRate)
+        assertEquals(30, GoogleCastProfile.forQuality(75).frameRate)
+        assertEquals(30, GoogleCastProfile.forQuality(100).frameRate)
     }
 
     @Test

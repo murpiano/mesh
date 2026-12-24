@@ -25,6 +25,7 @@
             <ComboBoxItem Content="360p"/>
             <ComboBoxItem Content="720p"/>
             <ComboBoxItem Content="1080p"/>
+            <ComboBoxItem Content="1440p"/>
         </ComboBox>
         <Button x:Name="PlacementButton" Width="43" Height="36" Style="{StaticResource TextButton}"
                 AutomationProperties.Name="Show cast" ToolTip="Show cast"

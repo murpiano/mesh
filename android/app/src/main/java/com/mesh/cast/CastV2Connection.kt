@@ -1,5 +1,6 @@
 package com.mesh.cast
 
+import com.mesh.core.DebugLog
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -117,8 +118,18 @@ internal class CastV2Connection private constructor(private val socket: SSLSocke
                         ?: throw EOFException("TV closed the Cast connection.")
                     if (message.first == HEARTBEAT && message.second.optString("type") == "PING")
                         send("receiver-0", HEARTBEAT, JSONObject().put("type", "PONG"))
+                    if (message.first == RECEIVER) {
+                        val apps = message.second.optJSONObject("status")?.optJSONArray("applications")
+                        val appIds = (0 until (apps?.length() ?: 0)).mapNotNull { index ->
+                            apps?.optJSONObject(index)?.optString("appId")?.takeIf { it.isNotBlank() }
+                        }
+                        DebugLog.write("Cast receiver: ${message.second.optString("type")} apps=$appIds")
+                    } else if (message.first == WEBRTC) {
+                        DebugLog.write("Cast streaming control: ${message.second.optString("type")}")
+                    }
                 }
             } catch (failure: Exception) {
+                DebugLog.write("Cast control closed: ${failure.javaClass.simpleName}: ${failure.message}")
                 if (!closed.get()) onFailure(failure.message ?: "Cast connection closed.")
             }
         }, "mesh-cast-control").apply { isDaemon = true; start() }

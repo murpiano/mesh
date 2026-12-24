@@ -59,7 +59,7 @@ class ScreenCaster(
     @Volatile private var audioRequested = false
     private val visibilityChanges = Channel<Boolean>(Channel.CONFLATED)
     private var visibilityWorker: Job? = null
-    private val audio = AudioCaster(projection, channel, scope).apply {
+    private val audio = AudioCaster(projection, channel, scope, googleCastCanvas).apply {
         onFailed = { reason -> audioRequested = false; onAudioFailed?.invoke(reason) }
     }
 
@@ -74,11 +74,16 @@ class ScreenCaster(
 
         override fun onCapturedContentResize(width: Int, height: Int) {
             if (stopped || width <= 0 || height <= 0 || (captureWidth == width && captureHeight == height)) return
+            DebugLog.write("ScreenCaster: capture resize ${captureWidth}x${captureHeight} -> ${width}x${height}")
             captureWidth = width
             captureHeight = height
             if (googleCastCanvas) {
-                videoCanvas?.resizeSource(width, height)
-                runCatching { virtualDisplay?.resize(width, height, screenDpi) }
+                try {
+                    videoCanvas?.resizeSource(width, height)
+                    virtualDisplay?.resize(width, height, screenDpi)
+                } catch (failure: Exception) {
+                    end("Screen resize failed: ${failure.message ?: failure.javaClass.simpleName}")
+                }
             } else applyProfile(profileFor(quality, width, height))
         }
 
@@ -316,6 +321,7 @@ class ScreenCaster(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                DebugLog.write("ScreenCaster: frame send failed: ${e.javaClass.simpleName}: ${e.message}")
                 end("The connection to the other device dropped.")
                 return
             }

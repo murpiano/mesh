@@ -38,7 +38,7 @@ public partial class CastWindow : Window
     public event Action<string>? DecodeFailed;
     public event Action<Func<CastSettings, CastSettings>>? SettingsChanged;
     private bool _allowClose;
-    private readonly DispatcherTimer _overlayTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly DispatcherTimer _overlayTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly ScaleTransform _pictureScale = new(1, 1);
     private readonly TranslateTransform _picturePan = new();
     private Point? _panStart;
@@ -248,8 +248,7 @@ public partial class CastWindow : Window
             }
             _panStart = current;
         }
-        if (PlaybackOverlay.Visibility == Visibility.Visible &&
-            _lastOverlayPointer is Point last && (current - last).Length < 3) return;
+        if (_lastOverlayPointer is Point last && (current - last).Length < 3) return;
         _lastOverlayPointer = current;
         PlaybackOverlay.Visibility = Visibility.Visible;
         RestartOverlayTimer();
@@ -371,9 +370,9 @@ public partial class CastWindow : Window
         _controlsMonitor = applied.Mode == CastPlacementMode.AllMonitors
             ? CastMonitors.WorkingBoundsOf(applied.MonitorId) : null;
         Dispatcher.BeginInvoke(PositionPlaybackControls, DispatcherPriority.Loaded);
-        _lastOverlayPointer = null;
-        PlaybackOverlay.Visibility = Visibility.Visible;
-        RestartOverlayTimer();
+        _lastOverlayPointer = Mouse.GetPosition(VideoViewport);
+        PlaybackOverlay.Visibility = Visibility.Collapsed;
+        _overlayTimer.Stop();
         // Raise once after a requested display change; this is not a permanent Topmost window.
         Activate();
 

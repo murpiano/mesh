@@ -1,7 +1,9 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -45,7 +47,7 @@ public partial class SharedFoldersControl : UserControl
         try
         {
             var root = SharedFolder.OpenLocalInDocuments((Window.GetWindow(this) as MainWindow)?.LocalDeviceName ?? Environment.MachineName);
-            LocalFolderName.Text = "../" + Path.GetFileName(root);
+            LocalFolderButton.Content = "../" + Path.GetFileName(root);
             RefreshLocalFiles(root);
             if (_localWatcher != null) return;
             _localWatcher = new FileSystemWatcher(root)
@@ -89,17 +91,92 @@ public partial class SharedFoldersControl : UserControl
         catch (Exception ex) { ShowError(ex.Message); }
     }
 
+    private void OpenLocalFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var root = SharedFolder.OpenLocalInDocuments((Window.GetWindow(this) as MainWindow)?.LocalDeviceName ?? Environment.MachineName);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(root) { UseShellExecute = true });
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private static async Task<List<ExplorerEntry>> LocalEntriesAsync(ExplorerStore store, string root)
+    {
+        var entries = new List<ExplorerEntry>();
+        while (true)
+        {
+            var reply = await store.ExecuteAsync(new ExplorerPacket(Op: ExplorerOp.List, Path: root, Offset: entries.Count));
+            if (reply.Error.Length != 0) throw new IOException(reply.Error);
+            if (reply.Entries == null || reply.Entries.Count == 0) break;
+            entries.AddRange(reply.Entries);
+            if (entries.Count >= reply.Size) break;
+        }
+        return entries;
+    }
+
+    private async Task ConfirmDeleteAllAsync()
+    {
+        var host = DialogHost;
+        if (host == null) return;
+        string root;
+        List<ExplorerEntry> entries;
+        try
+        {
+            root = SharedFolder.OpenLocalInDocuments((Window.GetWindow(this) as MainWindow)?.LocalDeviceName ?? Environment.MachineName);
+            using var store = new ExplorerStore(new[] { root });
+            entries = await LocalEntriesAsync(store, root);
+            if (entries.Count == 0) { ShowError("Shared folder is already empty."); return; }
+        }
+        catch (Exception ex) { ShowError(ex.Message); return; }
+        var dialog = new DarkDialog(host, "Delete all?",
+            $"Delete {entries.Count} {(entries.Count == 1 ? "item" : "items")} in ../{Path.GetFileName(root)} and its contents? This cannot be undone.",
+            "Delete all", "Cancel");
+        dialog.NegativeClicked += dialog.Close;
+        dialog.PositiveClicked += async () =>
+        {
+            dialog.SetPositive("Deleting…", false);
+            var deleted = 0;
+            try
+            {
+                using var store = new ExplorerStore(new[] { root });
+                foreach (var entry in entries)
+                {
+                    var reply = await store.ExecuteAsync(new ExplorerPacket(Op: ExplorerOp.Delete,
+                        Path: entry.Path, Size: entry.Directory ? 1 : 0, Version: entry.Version));
+                    if (reply.Error.Length != 0) throw new IOException(reply.Error);
+                    deleted++;
+                }
+                dialog.Close();
+            }
+            catch (Exception ex)
+            {
+                dialog.Close();
+                ShowError($"Deleted {deleted} of {entries.Count} items. {ex.Message}");
+            }
+            RefreshLocalFiles(root);
+        };
+        dialog.Show();
+    }
+
     private void LocalFile_RightClick(object sender, MouseButtonEventArgs e)
     {
         var file = FileAt(e.OriginalSource as DependencyObject);
         if (file == null) return;
         var menu = new ContextMenu();
-        var rename = new MenuItem { Header = "Rename" };
-        var delete = new MenuItem { Header = "Delete" };
+        menu.SetResourceReference(Control.BackgroundProperty, "BgCard");
+        menu.SetResourceReference(Control.ForegroundProperty, "TextPrimary");
+        menu.SetResourceReference(Control.BorderBrushProperty, "Divider");
+        var style = (Style)FindResource("SharedMenuItem");
+        var rename = new MenuItem { Header = "Rename", Style = style };
+        var delete = new MenuItem { Header = "Delete", Style = style };
+        var deleteAll = new MenuItem { Header = "Delete all", Style = style };
         rename.Click += (_, _) => Rename(file);
         delete.Click += (_, _) => Delete(file);
+        deleteAll.Click += async (_, _) => await ConfirmDeleteAllAsync();
         menu.Items.Add(rename);
         menu.Items.Add(delete);
+        menu.Items.Add(deleteAll);
         menu.PlacementTarget = LocalFileList;
         menu.IsOpen = true;
         e.Handled = true;

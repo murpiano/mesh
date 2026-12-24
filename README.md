@@ -125,7 +125,7 @@ The protocol has matching Android and Windows implementations.
 
 - One paired device can be connected at a time.
 - The network drive is usable while the phone and PC are connected; outside the reachable network, File Explorer reports a connection error.
-- TV casting depends on routes supported by the sender, TV, and current network. Android and Windows Google Cast screen streaming is experimental; picture smoothness and sound support vary by receiver. Windows-to-TV casting needs external FFmpeg; other TV routes may not support screen mirroring.
+- TV casting depends on routes supported by the sender, TV, and current network. Android and Windows Google Cast screen streaming is experimental; picture smoothness and sound support vary by receiver. On some TVs, opening a video app may interrupt screen casting; restart the stream if this happens. Windows-to-TV casting needs external FFmpeg; other TV routes may not support screen mirroring.
 - No iOS or macOS app.
 
 ---

@@ -3,12 +3,12 @@ package com.mesh.core
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Four resolution ceilings carried by the existing 0..100 quality field. Keep in sync with
+/** Five resolution ceilings carried by the existing 0..100 quality field. Keep in sync with
  * Mesh.Core.CastQualityTier; older paired builds still understand the packet. */
 object CastQualityTier {
-    val values = intArrayOf(0, 25, 50, 100)
-    val labels = arrayOf("144p", "360p", "720p", "1080p")
-    private val bounds = arrayOf(256 to 144, 640 to 360, 1280 to 720, 1920 to 1080)
+    val values = intArrayOf(0, 25, 50, 75, 100)
+    val labels = arrayOf("144p", "360p", "720p", "1080p", "1440p")
+    private val bounds = arrayOf(256 to 144, 640 to 360, 1280 to 720, 1920 to 1080, 2560 to 1440)
 
     fun index(quality: Int): Int = values.indices.minBy { abs(values[it] - quality) }
 

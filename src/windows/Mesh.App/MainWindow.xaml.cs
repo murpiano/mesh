@@ -116,7 +116,7 @@ public partial class MainWindow : Window, IPairingPrompt
     private readonly DarkPopup _popup;
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _clipboardStatusTimer = new() { Interval = TimeSpan.FromSeconds(3) };
-    private readonly DispatcherTimer _castInlineOverlayTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly DispatcherTimer _castInlineOverlayTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private Point? _castInlinePointer;
     private (CastStartMessage Message, string PeerUuid, string PeerName, MeshSession Session)? _pendingInboundCast;
     private readonly Dictionary<string, string> _knownPeerPlatforms = new();

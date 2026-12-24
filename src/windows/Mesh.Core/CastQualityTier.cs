@@ -1,13 +1,13 @@
 namespace Mesh.Core;
 
-/// <summary>Four resolution ceilings shared by every Mesh cast control. Values remain in the
+/// <summary>Five resolution ceilings shared by every Mesh cast control. Values remain in the
 /// existing 0..100 wire field so older paired builds continue to understand settings.</summary>
 public static class CastQualityTier
 {
-    public static readonly int[] Values = [0, 25, 50, 100];
-    public static readonly string[] Labels = ["144p", "360p", "720p", "1080p"];
+    public static readonly int[] Values = [0, 25, 50, 75, 100];
+    public static readonly string[] Labels = ["144p", "360p", "720p", "1080p", "1440p"];
     public static readonly (int Width, int Height)[] Bounds =
-        [(256, 144), (640, 360), (1280, 720), (1920, 1080)];
+        [(256, 144), (640, 360), (1280, 720), (1920, 1080), (2560, 1440)];
 
     public static int Index(int quality)
     {

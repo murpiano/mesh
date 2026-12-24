@@ -7,7 +7,9 @@
     <LinearLayout android:layout_width="match_parent" android:layout_height="48dp"
         android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="16dp" android:background="@color/bg_card">
         <TextView android:id="@+id/localFolderName" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-            android:text="../mesh-device" android:textSize="16sp" android:textColor="@color/text_primary"/>
+            android:text="../mesh-device" android:textSize="16sp" android:textColor="@color/text_primary"
+            android:clickable="true" android:focusable="true" android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Open shared folder in file manager"/>
         <Switch android:id="@+id/shareFolderButton" android:layout_width="wrap_content"
             android:layout_height="48dp" android:text="@string/share" android:contentDescription="Share local folder with this device"/>
     </LinearLayout>

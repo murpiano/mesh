@@ -9,10 +9,11 @@ public class CastSettingsTests
     [InlineData(0, 144)]
     [InlineData(25, 360)]
     [InlineData(50, 720)]
-    [InlineData(100, 1080)]
+    [InlineData(75, 1080)]
+    [InlineData(100, 1440)]
     public void QualityPresets_CapShortScreenSide(int quality, int expected)
     {
-        var (width, height) = CastQualityTier.Fit(1200, 2670, quality);
+        var (width, height) = CastQualityTier.Fit(1600, 3560, quality);
         Assert.Equal(expected, width);
         Assert.True(height > width);
         Assert.Equal(0, height % 2);

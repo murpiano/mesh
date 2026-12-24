@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.mesh.core.CastFrame
 import com.mesh.core.CastFrameType
 import com.mesh.core.CastFrameWriter
+import com.mesh.core.DebugLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -15,6 +16,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -28,7 +30,10 @@ internal class CastStreamingSender private constructor(
     private val audio: Stream?
 ) : CastFrameWriter {
     private val gate = Mutex()
-    private val startedNs = SystemClock.elapsedRealtimeNanos()
+    private val sendLock = Any()
+    private val originUs = System.nanoTime() / 1_000L
+    private val videoTimeline = CastRtpTimeline(originUs, 90_000)
+    private val audioTimeline = CastRtpTimeline(originUs, 44_100)
     @Volatile private var closed = false
     @Volatile var audioEnabled = false
     val supportsAudio: Boolean get() = audio != null
@@ -36,6 +41,11 @@ internal class CastStreamingSender private constructor(
     var onPictureLoss: (() -> Unit)? = null
     private var videoConfig = byteArrayOf()
     private var feedbackThread: Thread? = null
+    private var reportStartNs = SystemClock.elapsedRealtimeNanos()
+    private var videoFramesInWindow = 0
+    private val audioFramesInWindow = AtomicInteger()
+    private val audioAgeMs = AtomicInteger()
+    private val feedbackPackets = AtomicInteger()
 
     private class Stream(val ssrc: Int, val payloadType: Int, val key: ByteArray,
                          val mask: ByteArray, val clockRate: Int) {
@@ -44,7 +54,7 @@ internal class CastStreamingSender private constructor(
         var packetsSent = 0L
         var octetsSent = 0L
         var lastReportNs = 0L
-        var lastTimestamp = 0
+        @Volatile var nackRequests = 0L
         @Volatile var checkpoint: Int? = null
         val saved = arrayOfNulls<Array<ByteArray>>(256)
     }
@@ -88,8 +98,8 @@ internal class CastStreamingSender private constructor(
                 val sender = CastStreamingSender(control, socket, video, audio.takeIf { 1 in accepted })
                 sender.onFailure = onFailure
                 sender.startFeedback()
-                sender.sendReport(video, 0)
-                sender.audio?.let { sender.sendReport(it, 0) }
+                sender.sendReport(video)
+                sender.audio?.let { sender.sendReport(it) }
                 control.startKeepAlive(onFailure)
                 sender
             } catch (failure: Exception) {
@@ -117,8 +127,8 @@ internal class CastStreamingSender private constructor(
                     (listOf(width to height) + listOf(256 to 144, 640 to 360,
                         1280 to 720, 1920 to 1080).filterNot { it == (width to height) })
                         .forEach { (w, h) ->
-                        put(JSONObject().put("width", w).put("height", h))
-                    }
+                            put(JSONObject().put("width", w).put("height", h))
+                        }
                 })
             else json.put("bitRate", 128_000).put("channels", 2)
             return json
@@ -128,6 +138,15 @@ internal class CastStreamingSender private constructor(
     }
 
     override suspend fun writeFrame(frame: CastFrame) = withContext(Dispatchers.IO) {
+        if (frame.type == CastFrameType.AUDIO_DATA) {
+            // Audio cannot wait behind a burst of video packets or its small playout buffer
+            // underruns. The audio and video RTP streams have independent state.
+            if (closed) throw IOException("Cast stream is closed.")
+            if (audioEnabled) audio?.let {
+                sendFrame(it, adtsAacFrame(frame.payload), true, frame.timestampUs)
+            }
+            return@withContext
+        }
         gate.withLock {
             if (closed) throw IOException("Cast stream is closed.")
             when (frame.type) {
@@ -136,15 +155,15 @@ internal class CastStreamingSender private constructor(
                     val key = frame.type == CastFrameType.VIDEO_KEY
                     val body = annexB(frame.payload)
                     val encoded = if (key && videoConfig.isNotEmpty()) videoConfig + body else body
-                    sendFrame(video, encoded, key)
+                    sendFrame(video, encoded, key, frame.timestampUs)
                 }
-                CastFrameType.AUDIO_DATA -> if (audioEnabled) audio?.let { sendFrame(it, frame.payload, true) }
                 else -> Unit
             }
         }
     }
 
-    private fun sendFrame(stream: Stream, data: ByteArray, keyFrame: Boolean) {
+    private fun sendFrame(stream: Stream, data: ByteArray, keyFrame: Boolean,
+                          presentationUs: Long? = null) {
         if (data.isEmpty()) return
         val frameId = stream.frameId++
         val checkpoint = stream.checkpoint
@@ -160,8 +179,12 @@ internal class CastStreamingSender private constructor(
         val encrypted = cipher.doFinal(data)
         val count = (encrypted.size + MAX_PAYLOAD - 1) / MAX_PAYLOAD
         if (count > 65535) throw IOException("Encoded Cast frame is too large.")
-        val timestamp = ((SystemClock.elapsedRealtimeNanos() - startedNs) * stream.clockRate /
-            1_000_000_000L).toInt()
+        val sendUs = System.nanoTime() / 1_000L
+        val timeline = if (stream === video) videoTimeline else audioTimeline
+        val timestamp = timeline.frameTimestamp(presentationUs ?: 0L, sendUs)
+        val captureAgeMs = if (presentationUs != null &&
+            kotlin.math.abs(sendUs - presentationUs) < 30_000_000L)
+            ((sendUs - presentationUs) / 1_000L).toInt() else -1
         val packets = Array(count) { packetId ->
             val start = packetId * MAX_PAYLOAD
             val length = minOf(MAX_PAYLOAD, encrypted.size - start)
@@ -180,19 +203,34 @@ internal class CastStreamingSender private constructor(
             }
         }
         stream.saved[frameId and 255] = packets
-        synchronized(socket) {
-            packets.forEach { packet ->
+        packets.forEach { packet ->
+            synchronized(sendLock) {
                 socket.send(DatagramPacket(packet, packet.size))
-                stream.packetsSent++
-                stream.octetsSent += packet.size - 19
             }
+            stream.packetsSent++
+            stream.octetsSent += packet.size - 19
         }
-        stream.lastTimestamp = timestamp
         val now = SystemClock.elapsedRealtimeNanos()
-        if (now - stream.lastReportNs >= 250_000_000L) sendReport(stream, timestamp)
+        if (stream === video) {
+            videoFramesInWindow++
+            val elapsed = now - reportStartNs
+            if (elapsed >= 5_000_000_000L) {
+                val fps = videoFramesInWindow * 1_000_000_000L / elapsed
+                DebugLog.write("Google Cast sender: ${fps}fps video, ${audioFramesInWindow.getAndSet(0)} audio frames in window; " +
+                    "capture age video=${captureAgeMs}ms audio=${audioAgeMs.get()}ms; " +
+                    "${stream.packetsSent} video and ${audio?.packetsSent ?: 0} audio packets total; " +
+                    "feedback=${feedbackPackets.get()} NACK video=${video.nackRequests} audio=${audio?.nackRequests ?: 0}")
+                videoFramesInWindow = 0
+                reportStartNs = now
+            }
+        } else if (stream === audio) {
+            audioFramesInWindow.incrementAndGet()
+            audioAgeMs.set(captureAgeMs)
+        }
+        if (now - stream.lastReportNs >= 250_000_000L) sendReport(stream)
     }
 
-    private fun sendReport(stream: Stream, timestamp: Int) {
+    private fun sendReport(stream: Stream) {
         val packet = ByteArray(28)
         packet[0] = 0x80.toByte()
         packet[1] = 200.toByte()
@@ -203,10 +241,11 @@ internal class CastStreamingSender private constructor(
         val ntpFraction = (nowMs % 1000) * 4_294_967_296L / 1000
         put32(packet, 8, ntpSeconds.toInt())
         put32(packet, 12, ntpFraction.toInt())
-        put32(packet, 16, timestamp)
+        val timeline = if (stream === video) videoTimeline else audioTimeline
+        put32(packet, 16, timeline.reportTimestamp(System.nanoTime() / 1_000L))
         put32(packet, 20, stream.packetsSent.toInt())
         put32(packet, 24, stream.octetsSent.toInt())
-        synchronized(socket) { socket.send(DatagramPacket(packet, packet.size)) }
+        synchronized(sendLock) { socket.send(DatagramPacket(packet, packet.size)) }
         stream.lastReportNs = SystemClock.elapsedRealtimeNanos()
     }
 
@@ -218,6 +257,7 @@ internal class CastStreamingSender private constructor(
                 try { socket.receive(packet) }
                 catch (_: java.net.SocketTimeoutException) { continue }
                 catch (_: Exception) { break }
+                feedbackPackets.incrementAndGet()
                 parseFeedback(buffer, packet.length)
             }
         }, "mesh-cast-feedback").apply { isDaemon = true; start() }
@@ -239,6 +279,7 @@ internal class CastStreamingSender private constructor(
                 if (stream != null) {
                     stream.checkpoint = data[offset + 16].toInt() and 255
                     val losses = data[offset + 17].toInt() and 255
+                    stream.nackRequests += losses
                     repeat(minOf(losses, (size - 20) / 4)) { index ->
                         val at = offset + 20 + index * 4
                         val frame = data[at].toInt() and 255
@@ -259,15 +300,17 @@ internal class CastStreamingSender private constructor(
     }
 
     private fun resend(data: ByteArray) = runCatching {
-        synchronized(socket) { socket.send(DatagramPacket(data, data.size)) }
+        synchronized(sendLock) { socket.send(DatagramPacket(data, data.size)) }
     }.getOrNull()
 
     override fun close() {
         if (closed) return
         closed = true
         socket.close()
-        control.close()
         feedbackThread?.interrupt()
+        // TLS close writes a Cast STOP packet and may flush the SSL socket. Android forbids
+        // that network I/O on Main (including when Stop is tapped or the Activity is destroyed).
+        Thread({ control.close() }, "mesh-cast-close").apply { isDaemon = true; start() }
     }
 }
 
