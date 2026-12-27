@@ -19,4 +19,29 @@ internal object DownloadsNames {
     }
     fun encodePath(path: String) = path.trimEnd('/').split('/').joinToString("/", postfix = "/", transform = ::encode)
     fun decodePath(path: String) = path.trimEnd('/').split('/').joinToString("/", postfix = "/", transform = ::decode)
+
+    /** Accept only Android's collision suffix, never an arbitrary provider rewrite. */
+    fun isCollisionName(logical: String, physical: String): Boolean {
+        val expected = encode(logical)
+        if (physical == expected) return true
+        val dot = expected.lastIndexOf('.')
+        val stem = if (dot > 0) expected.substring(0, dot) else expected
+        val extension = if (dot > 0) expected.substring(dot) else ""
+        return Regex(Regex.escape(stem) + " \\([1-9][0-9]*\\)" + Regex.escape(extension)).matches(physical)
+    }
+
+    fun alias(path: String, physical: String, logical: String): String {
+        TreeStorePath.name(logical)
+        require(isCollisionName(logical, physical)) { "Unexpected download name." }
+        require('\n' !in path && '\n' !in physical)
+        return "$path\n$physical\n$logical"
+    }
+
+    /** Bind aliases to both the row's path and physical name, not just a reusable row ID. */
+    fun resolve(path: String, physical: String, alias: String?): String {
+        val parts = alias?.split('\n')
+        if (parts?.size == 3 && parts[0] == path && parts[1] == physical &&
+            runCatching { isCollisionName(parts[2], physical) }.getOrDefault(false)) return parts[2]
+        return decode(physical)
+    }
 }

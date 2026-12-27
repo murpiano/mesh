@@ -16,17 +16,22 @@ class AndroidDownloads(context: Context) : DownloadsAccess {
     companion object { private val insertLock = Any() }
     private val resolver = context.contentResolver
     private val owner = context.packageName
+    private val aliases = context.getSharedPreferences("mesh_download_names", Context.MODE_PRIVATE)
     private val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
     fun uri(id: String): Uri = ContentUris.withAppendedId(collection, id.toLong())
-    override fun items(): List<DownloadItem> {
+    override fun items(): List<DownloadItem> = synchronized(insertLock) {
         val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.RELATIVE_PATH,
             MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED)
-        return resolver.query(MediaStore.setIncludePending(collection), columns, "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?",
+        resolver.query(MediaStore.setIncludePending(collection), columns, "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?",
             arrayOf(owner), null)?.use { cursor ->
             buildList {
-                while (cursor.moveToNext()) add(DownloadItem(cursor.getLong(0).toString(),
-                    DownloadsNames.decodePath(cursor.getString(1).orEmpty()),
-                    DownloadsNames.decode(cursor.getString(2)), cursor.getLong(3), cursor.getLong(4) * 1000))
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(0).toString()
+                    val path = cursor.getString(1).orEmpty()
+                    add(DownloadItem(id, DownloadsNames.decodePath(path),
+                        DownloadsNames.resolve(path, cursor.getString(2), aliases.getString(id, null)),
+                        cursor.getLong(3), cursor.getLong(4) * 1000))
+                }
             }
         } ?: throw IOException("Downloads provider is unavailable.")
     }
@@ -48,30 +53,42 @@ class AndroidDownloads(context: Context) : DownloadsAccess {
         val content = values(path, name, pending)
         val result = resolver.insert(collection, content) ?: throw IOException("Cannot create a file in Downloads.")
         val id = ContentUris.parseId(result).toString()
-        val item = items().singleOrNull { it.id == id }
-        if (item == null || item.path != path || item.name != name) {
-            resolver.delete(result, null, null)
-            throw IOException("Downloads changed '$path$name' to '${item?.path}${item?.name}'.")
-        }
         try {
+            rememberName(result, path, name)
             // Materialize the zero-byte file too, so empty-directory markers exist on disk.
             (resolver.openOutputStream(result, "w") ?: throw IOException("Cannot create the download file.")).close()
         } catch (e: Exception) {
             runCatching { resolver.delete(result, null, null) }
+            aliases.edit().remove(id).commit()
             throw e
         }
-        item
+        items().single { it.id == id }
+    }
+    private fun rememberName(uri: Uri, path: String, name: String) {
+        val columns = arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DISPLAY_NAME)
+        val actual = resolver.query(MediaStore.setIncludePending(uri), columns, null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0).orEmpty() to it.getString(1) else null
+        } ?: throw IOException("Cannot read the created download.")
+        if (actual.first != DownloadsNames.encodePath(path) || !DownloadsNames.isCollisionName(name, actual.second))
+            throw IOException("Downloads changed '$path$name' to '${actual.first}${actual.second}'.")
+        // Old installations may leave files this package cannot own or delete. Keep the
+        // provider's new row and persist its logical name instead of touching those files.
+        val record = DownloadsNames.alias(actual.first, actual.second, name)
+        if (!aliases.edit().putString(ContentUris.parseId(uri).toString(), record).commit())
+            throw IOException("Cannot save the download name.")
     }
     private fun owned(id: String): Uri {
         require(items().any { it.id == id && it.path.startsWith("Download/Mesh/") }) { "File is not owned by Mesh." }
         return MediaStore.setIncludePending(uri(id))
     }
-    override fun move(id: String, path: String, name: String, pending: Boolean) {
+    override fun move(id: String, path: String, name: String, pending: Boolean): Unit = synchronized(insertLock) {
         if (resolver.update(owned(id), values(path, name, pending), null, null) != 1)
             throw IOException("Cannot rename the download.")
+        rememberName(uri(id), path, name)
     }
     override fun delete(id: String) {
         if (resolver.delete(owned(id), null, null) != 1) throw IOException("Cannot delete the download.")
+        aliases.edit().remove(id).commit()
     }
     override fun pruneEmptyDirectory(path: String) {
         require(path.startsWith("Download/Mesh/")) { "Outside Mesh Downloads." }
