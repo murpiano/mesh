@@ -530,6 +530,11 @@
                         </Grid>
                         </Border>
                         <Grid x:Name="CastInlineStand" Height="28" Visibility="Collapsed">
+                            <Viewbox x:Name="CastInlineTvLegs" Stretch="Fill" Visibility="Collapsed">
+                                <Canvas Width="100" Height="30">
+                                    <Path Fill="#FF050506" Data="M20,0 L24,0 L16,30 L12,30 Z M76,0 L80,0 L88,30 L84,30 Z"/>
+                                </Canvas>
+                            </Viewbox>
                             <Rectangle x:Name="CastInlineStem" Fill="#FF050506" Width="16" Height="21"
                                        HorizontalAlignment="Center" VerticalAlignment="Top"/>
                             <Border x:Name="CastInlineFoot" Background="#FF050506" Width="100" Height="7"

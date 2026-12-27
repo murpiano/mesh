@@ -75,6 +75,15 @@ class CastQualityTest {
     }
 
     @Test
+    fun `large portrait presets keep full resolution with bounded bitrate`() {
+        for (quality in listOf(75, 100)) {
+            val profile = CastQuality.profileFor(quality, 1600, 3600)
+            assertTrue(profile.bitrate <= 16_000_000)
+            assertEquals(60, profile.frameRate)
+        }
+    }
+
+    @Test
     fun `Google Cast screen offers a receiver safe frame rate`() {
         assertEquals(30, GoogleCastProfile.forQuality(0).frameRate)
         assertEquals(30, GoogleCastProfile.forQuality(25).frameRate)

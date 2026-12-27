@@ -21,6 +21,15 @@ data class DeviceRow(
     val systemCastRouteId: String? = null,
     val isPhone: Boolean = false
 ) {
+    /** Reconcile cached discovery rows with the live authenticated session, never a probe. */
+    fun withMeshSession(connectedPeerUuid: String?, connectingPeerUuid: String?): DeviceRow {
+        if (!hasMesh) return this
+        val connected = isPaired && uuid == connectedPeerUuid
+        return copy(isConnectedNow = connected,
+            isConnecting = !connected && uuid == connectingPeerUuid,
+            isOnline = isOnline || connected)
+    }
+
     enum class MeshCastSetup { PAIR, CONNECT, OFFLINE }
     val isGoogleCastOnly: Boolean get() = uuid.startsWith("google-cast:")
     val isSystemCastOnly: Boolean get() = uuid.startsWith("system-cast:")

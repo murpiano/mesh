@@ -12,6 +12,24 @@ import java.io.DataOutputStream
 import java.io.IOException
 
 class MeshMessageTest {
+    @Test fun `intentional disconnect uses the desktop goodbye tag`() {
+        val out = ByteArrayOutputStream()
+        MeshMessage.write(DataOutputStream(out), Goodbye)
+        assertArrayEquals(byteArrayOf(0x03), out.toByteArray())
+        assertEquals(Goodbye, MeshMessage.read(DataInputStream(ByteArrayInputStream(out.toByteArray()))))
+    }
+
+    @Test fun `share request and reply wire format matches desktop`() {
+        val out = ByteArrayOutputStream()
+        MeshMessage.write(DataOutputStream(out), ShareRequest)
+        MeshMessage.write(DataOutputStream(out), ShareReply(true))
+        MeshMessage.write(DataOutputStream(out), ShareReply(false))
+        assertArrayEquals(byteArrayOf(0x10, 0x11, 1, 0x11, 0), out.toByteArray())
+        val input = DataInputStream(ByteArrayInputStream(out.toByteArray()))
+        assertEquals(ShareRequest, MeshMessage.read(input))
+        assertEquals(ShareReply(true), MeshMessage.read(input))
+        assertEquals(ShareReply(false), MeshMessage.read(input))
+    }
     @Test fun `share state wire format matches desktop`() {
         val out = ByteArrayOutputStream()
         MeshMessage.write(DataOutputStream(out), ShareState(true))
@@ -74,6 +92,18 @@ class MeshMessageTest {
         assertEquals("cast-1", received.castId)
         assertEquals(65535, received.port)
         assertEquals(token, received.token)
+    }
+
+    @Test fun `cast state wire format matches desktop and is not replayable`() {
+        val out = ByteArrayOutputStream()
+        MeshMessage.write(DataOutputStream(out), CastState("send-1", ""))
+        val input = DataInputStream(ByteArrayInputStream(out.toByteArray()))
+        assertEquals(0x0F, input.readUnsignedByte())
+        assertEquals("send-1", PairingProtocol.readString(input))
+        assertEquals("", PairingProtocol.readString(input))
+        assertEquals(false, CastState("send-1", "").replayable)
+        assertEquals(CastState("send-1", ""),
+            MeshMessage.read(DataInputStream(ByteArrayInputStream(out.toByteArray()))))
     }
 
     @Test

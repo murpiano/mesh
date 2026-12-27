@@ -12,7 +12,8 @@ import java.io.IOException
  *  1. tag              1 byte (via [PairingProtocol.writeByte]): 0x01 = ChatSend,
  *                       0x02 = Heartbeat, 0x03 = Goodbye, 0x04 = ChatHistorySync,
  *                       0x05 = ChatEdit, 0x06 = ChatDelete, 0x07 = CastStart,
- *                       0x08 = CastReady, 0x09 = CastStop, 0x0A = CastSettingsUpdate
+ *                       0x08 = CastReady, 0x09 = CastStop, 0x0A = CastSettingsUpdate,
+ *                       0x0F = CastState (only to peers advertising cast-state=1)
  *  2. id                ChatSend only: short string (via [PairingProtocol.writeString])
  *  3. timestamp         ChatSend only: 8 bytes, big-endian ms (DataOutputStream.writeLong)
  *  4. text              ChatSend only: u32 big-endian byte length + UTF-8 bytes, max
@@ -24,7 +25,8 @@ import java.io.IOException
  */
 sealed class MeshMessage {
     val replayable: Boolean get() = this !is ExplorerMessage && this !is ClipboardMessage && this !is ControlMessage &&
-        this !is CastStart && this !is CastReady && this !is CastStop && this !is CastSettingsUpdate && this !is ShareState
+        this !is CastStart && this !is CastReady && this !is CastStop && this !is CastSettingsUpdate &&
+        this !is CastState && this !is ShareState && this !is ShareRequest && this !is ShareReply
     companion object {
         private const val CHAT_SEND_TAG = 0x01
         private const val HEARTBEAT_TAG = 0x02
@@ -37,6 +39,9 @@ sealed class MeshMessage {
         private const val CAST_STOP_TAG = 0x09
         private const val CAST_SETTINGS_TAG = 0x0A
         private const val SHARE_STATE_TAG = 0x0E
+        private const val CAST_STATE_TAG = 0x0F
+        private const val SHARE_REQUEST_TAG = 0x10
+        private const val SHARE_REPLY_TAG = 0x11
 
         /**
          * 1 MiB of UTF-16 code units expands to at most 3 bytes per code unit in UTF-8 (a
@@ -75,6 +80,11 @@ sealed class MeshMessage {
                 is ShareState -> {
                     PairingProtocol.writeByte(output, SHARE_STATE_TAG)
                     PairingProtocol.writeByte(output, if (message.enabled) 1 else 0)
+                }
+                is ShareRequest -> PairingProtocol.writeByte(output, SHARE_REQUEST_TAG)
+                is ShareReply -> {
+                    PairingProtocol.writeByte(output, SHARE_REPLY_TAG)
+                    PairingProtocol.writeByte(output, if (message.accepted) 1 else 0)
                 }
                 is ChatSend -> {
                     PairingProtocol.writeByte(output, CHAT_SEND_TAG)
@@ -126,6 +136,11 @@ sealed class MeshMessage {
                     PairingProtocol.writeString(output, message.castId)
                     PairingProtocol.writeString(output, message.reason)
                 }
+                is CastState -> {
+                    PairingProtocol.writeByte(output, CAST_STATE_TAG)
+                    PairingProtocol.writeString(output, message.outgoingId)
+                    PairingProtocol.writeString(output, message.receivingId)
+                }
             }
             output.flush()
         }
@@ -137,6 +152,8 @@ sealed class MeshMessage {
                 0x0D -> ClipboardMessage(ClipboardProtocol.read(input))
                 0x0B -> ExplorerMessage(ExplorerProtocol.read(input))
                 SHARE_STATE_TAG -> ShareState(PairingProtocol.readByte(input) == 1)
+                SHARE_REQUEST_TAG -> ShareRequest
+                SHARE_REPLY_TAG -> ShareReply(PairingProtocol.readByte(input) == 1)
                 CHAT_SEND_TAG -> {
                     val id = PairingProtocol.readString(input)
                     val timestamp = input.readLong()
@@ -174,6 +191,7 @@ sealed class MeshMessage {
                 CAST_STOP_TAG -> CastStop(PairingProtocol.readString(input), PairingProtocol.readString(input))
                 CAST_SETTINGS_TAG ->
                     CastSettingsUpdate(PairingProtocol.readString(input), CastSettings.read(input))
+                CAST_STATE_TAG -> CastState(PairingProtocol.readString(input), PairingProtocol.readString(input))
                 else -> throw EOFException("Unknown message tag: $tag")
             }
         }
@@ -247,6 +265,10 @@ data class CastSettingsUpdate(val castId: String, val settings: CastSettings) : 
  * an empty one means "the person on this side stopped it". */
 data class CastStop(val castId: String, val reason: String) : MeshMessage()
 
+/** Local sender and accepted receiver state. Empty ids mean no active cast in that direction.
+ * The receiving device owns its Off/Receive choice; an empty receivingId never stops the sender. */
+data class CastState(val outgoingId: String, val receivingId: String) : MeshMessage()
+
 /** Edits an own message already seen by the peer. Sent live only while connected to that peer;
  * if disconnected, the local store still changes but the peer is not retried later. */
 data class ChatEdit(val id: String, val text: String) : MeshMessage()
@@ -257,3 +279,5 @@ data class ChatDelete(val id: String) : MeshMessage()
 
 /** Sender's permission for this paired peer to browse its my-mesh folder. */
 data class ShareState(val enabled: Boolean) : MeshMessage()
+data object ShareRequest : MeshMessage()
+data class ShareReply(val accepted: Boolean) : MeshMessage()

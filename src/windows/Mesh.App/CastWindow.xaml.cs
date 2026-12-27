@@ -21,6 +21,8 @@ namespace Mesh.App;
 public partial class CastWindow : Window
 {
     private readonly CastDecoder _decoder = new();
+    // A render is queued when a new picture arrives, rather than polling a hidden window.
+    private int _renderQueued;
     private WriteableBitmap? _bitmap;
     private CastPicture? _pendingPicture;
     private bool _closed;
@@ -88,14 +90,12 @@ public partial class CastWindow : Window
             ShowState(reason);
             DecodeFailed?.Invoke(reason);
         });
-        CompositionTarget.Rendering += RenderLatest;
         StateChanged += (_, _) => ViewingChanged?.Invoke();
         VideoViewport.SizeChanged += (_, _) => { UpdateOutputBounds(); PositionPlaybackControls(); };
         DpiChanged += (_, _) => UpdateOutputBounds();
         Closed += (_, _) =>
         {
             _overlayTimer.Stop();
-            CompositionTarget.Rendering -= RenderLatest;
             lock (_decoder)
             {
                 _closed = true;
@@ -136,8 +136,25 @@ public partial class CastWindow : Window
                 Interlocked.Increment(ref _decodedFrames);
                 Interlocked.Add(ref _decodeTicks, Stopwatch.GetTimestamp() - started);
             }
-            if (picture != null) Interlocked.Exchange(ref _pendingPicture, picture)?.Dispose();
+            if (picture != null)
+            {
+                Interlocked.Exchange(ref _pendingPicture, picture)?.Dispose();
+                QueueRender();
+            }
         }
+    }
+
+    private void QueueRender()
+    {
+        if (Interlocked.CompareExchange(ref _renderQueued, 1, 0) != 0) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            RenderLatest(this, EventArgs.Empty);
+            Interlocked.Exchange(ref _renderQueued, 0);
+            // A newer picture may have arrived while drawing. Schedule just one more update,
+            // never a backlog of stale UI operations.
+            if (!_closed && Volatile.Read(ref _pendingPicture) != null) QueueRender();
+        }, DispatcherPriority.Render);
     }
 
     private void RenderLatest(object? sender, EventArgs e)

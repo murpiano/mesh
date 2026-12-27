@@ -15,7 +15,17 @@ import java.net.InetSocketAddress
 
 /** Bounded active scan of directly attached IPv4 LANs. A silent host cannot be enumerated. */
 object LanScanner {
+    /** All addresses assigned to this device, not only the interface selected for scanning.
+     * A second Mesh installation has a different UUID but is still this same phone. */
+    fun localIpv4Addresses(): Set<String> = runCatching {
+        NetworkInterface.getNetworkInterfaces().toList()
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<Inet4Address>()
+            .mapTo(mutableSetOf()) { it.hostAddress ?: "" }
+    }.getOrDefault(emptySet())
+
     suspend fun scan(): List<String> = withContext(Dispatchers.IO) {
+        val ownAddresses = localIpv4Addresses()
         val addresses = NetworkInterface.getNetworkInterfaces().toList()
             .filter { it.isUp && !it.isLoopback && !it.isPointToPoint }
             .sortedByDescending { it.name.startsWith("wlan") || it.name.startsWith("ap") }
@@ -28,7 +38,9 @@ object LanScanner {
         val limiter = Semaphore(24)
         coroutineScope {
             addresses.flatMap { octets ->
-                (1..254).filter { it != octets[3] }.map { last ->
+                (1..254).filter { last ->
+                    last != octets[3] && "${octets[0]}.${octets[1]}.${octets[2]}.$last" !in ownAddresses
+                }.map { last ->
                     async {
                         limiter.withPermit {
                             val ip = "${octets[0]}.${octets[1]}.${octets[2]}.$last"

@@ -6,7 +6,7 @@
 
 ---
 
-Mesh connects Windows PCs and Android phones on the same local network. Pair them to chat, share each device's local folder, and cast a screen between supported devices.
+Mesh connects Windows PCs, Android phones, and compatible Android TVs on the same local network. Pair them to chat, share each device's local folder, and cast a screen between supported devices; TV support is experimental.
 
 [![CI](https://github.com/murpiano/mesh/actions/workflows/ci.yml/badge.svg)](https://github.com/murpiano/mesh/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/murpiano/mesh?color=informational)](https://github.com/murpiano/mesh/releases/latest)
@@ -38,6 +38,8 @@ The apps discover each other through mDNS on the local network. Pairing compares
 
 The Android folder is in shared storage; the Windows folder is in Documents. While both apps are connected and sharing is enabled, the Windows app maps the phone's folder through a local WebDAV bridge and the Android app mirrors the PC's folder into shared storage.
 
+On Android TVs running Android 10 or newer, Mesh uses `Download/Mesh/mesh-[device name]` for its own folder and received folders. Request access in Shared, then approve it on the other device. Changes synchronize while sharing and the connection remain active; received Android copies remain available locally when disconnected. Mesh includes a TV folder browser when no compatible file manager is installed.
+
 ### Screen casting
 
 The apps can cast a screen between paired devices after the required system confirmation. TV options use the routes available on the sender and TV; availability depends on the devices and network. On Android, Screen (Google Cast) sends the screen from Mesh and offers picture quality, rotation, and sound controls. Capturing sound depends on the Android version, the source app, and the receiver. Casting the Windows screen to a Google Cast TV also requires FFmpeg installed on the PC or `ffmpeg.exe` beside Mesh; it is not included in the download.
@@ -55,6 +57,8 @@ Choose the file for your device. Each file installs or runs without internet acc
 | Windows 10/11, x64 – installer | [Mesh-windows-x64-setup.exe](https://github.com/murpiano/mesh/releases/latest/download/Mesh-windows-x64-setup.exe) |
 | Windows 10/11, x64 – portable ZIP | [Mesh-windows-x64.zip](https://github.com/murpiano/mesh/releases/latest/download/Mesh-windows-x64.zip) |
 | Android 8.0 or newer | [Mesh-android.apk](https://github.com/murpiano/mesh/releases/latest/download/Mesh-android.apk) |
+
+Use the same APK on compatible Android TVs. TV mode has been tested on an Android 11 television; other TV firmware remains unverified. Install the APK on the TV and open Mesh before pairing. To receive a screen on TV, open the paired device's Cast tab and select Receive.
 
 Run the Windows installer to add Mesh to the Start menu and Installed apps. Extract the optional portable ZIP and run its executable without installation. Install the APK on the phone. Windows may show a SmartScreen warning because the executable is unsigned. The Windows app can be set to launch at startup in Settings. Install a newer release over the existing app. A debug build is a separate Mesh Dev app with separate pairings.
 
@@ -98,6 +102,7 @@ Windows 10/11 x64 and Android 8.0 or newer. Both devices must be on the same rea
 |---|---|
 | Windows identity, pairings, chat, drive mappings | `%AppData%\Mesh` |
 | Phone shared files | `mesh-[device name]` in Android shared storage |
+| Android TV shared files | `Download/Mesh/mesh-[device name]` on Android 10 or newer |
 
 ## Testing
 
@@ -124,6 +129,7 @@ The protocol has matching Android and Windows implementations.
 ## Rough edges
 
 - One paired device can be connected at a time.
+- TV support is experimental. File access, file managers, and screen capture depend on the TV firmware. Old nonempty files from earlier TV storage layouts are not automatically deleted.
 - The network drive is usable while the phone and PC are connected; outside the reachable network, File Explorer reports a connection error.
 - TV casting depends on routes supported by the sender, TV, and current network. Android and Windows Google Cast screen streaming is experimental; picture smoothness and sound support vary by receiver. On some TVs, opening a video app may interrupt screen casting; restart the stream if this happens. Windows-to-TV casting needs external FFmpeg; other TV routes may not support screen mirroring.
 - No iOS or macOS app.

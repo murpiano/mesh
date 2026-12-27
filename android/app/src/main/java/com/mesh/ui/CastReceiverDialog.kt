@@ -20,6 +20,7 @@ import com.mesh.core.CastPlacementMode
 import com.mesh.core.CastWindowSize
 import com.mesh.core.CastSettings
 import com.mesh.core.CastQualityTier
+import com.mesh.core.CastOrientationOverride
 
 /** Native focus/Back behavior, shared settings, and a touch-zoomable video viewport. */
 class CastReceiverDialog(context: Context, peerName: String,
@@ -72,7 +73,7 @@ class CastReceiverDialog(context: Context, peerName: String,
     private var audioError = ""
     private val hostWindow = (context as? Activity)?.window
     private val hostActivity = context as? Activity
-    private var previousOrientation: Int? = null
+    private val orientationOverride = CastOrientationOverride()
     private val controlsHandler = Handler(Looper.getMainLooper())
     private val hideControls = Runnable { hideControlButtons() }
     private var previousStatusBarColor: Int? = null
@@ -199,7 +200,6 @@ class CastReceiverDialog(context: Context, peerName: String,
     }
 
     override fun show() {
-        if (previousOrientation == null) previousOrientation = hostActivity?.requestedOrientation
         if (previousStatusBarColor == null) previousStatusBarColor = hostWindow?.statusBarColor
         window?.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         window?.statusBarColor = android.graphics.Color.BLACK
@@ -216,14 +216,33 @@ class CastReceiverDialog(context: Context, peerName: String,
     private fun orientToPicture() {
         if (!isViewing || settings?.placement?.mode == CastPlacementMode.WINDOW
             || width <= 0 || height <= 0) return
-        val target = if (width > height) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        // Explicitly restore a TV's landscape window, including a task left portrait
+        // by an older receiver build. Only phones follow the source orientation.
+        val target = if ((hostActivity as? MainActivity)?.isTelevision == true || width > height)
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        if (hostActivity?.requestedOrientation != target) hostActivity?.requestedOrientation = target
+        hostActivity?.let { activity ->
+            val requested = orientationOverride.apply(activity.requestedOrientation, target)
+            if (activity.requestedOrientation != requested) activity.requestedOrientation = requested
+        }
     }
 
     private fun restoreOrientation() {
-        previousOrientation?.let { hostActivity?.requestedOrientation = it }
-        previousOrientation = null
+        orientationOverride.release()?.let { hostActivity?.requestedOrientation = it }
+    }
+
+    override fun hide() {
+        isViewing = false
+        restoreOrientation()
+        restoreStatusBar()
+        super.hide()
+    }
+
+    override fun dismiss() {
+        isViewing = false
+        restoreOrientation()
+        restoreStatusBar()
+        super.dismiss()
     }
 
     private fun showControls() {
@@ -284,6 +303,9 @@ class CastReceiverDialog(context: Context, peerName: String,
             if (placement.mode == CastPlacementMode.WINDOW) View.VISIBLE else View.GONE
         if (placement.mode == CastPlacementMode.WINDOW) hideControlButtons()
         if (placement.mode == CastPlacementMode.WINDOW) {
+            if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
             restoreOrientation()
             restoreStatusBar()
             window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
@@ -300,7 +322,9 @@ class CastReceiverDialog(context: Context, peerName: String,
             window.setLayout(windowWidth.coerceIn(1, metrics.widthPixels),
                 windowHeight.coerceIn(1, metrics.heightPixels))
         } else {
-            if (previousOrientation == null) previousOrientation = hostActivity?.requestedOrientation
+            if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
             if (previousStatusBarColor == null) previousStatusBarColor = hostWindow?.statusBarColor
             hostWindow?.statusBarColor = android.graphics.Color.BLACK
             window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)

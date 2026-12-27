@@ -118,7 +118,7 @@ class MeshSession private constructor(
                 MeshMessage.write(out, message)
             } catch (e: Exception) {
                 if (message.replayable) pendingSend.add(message)
-                markDisconnected()
+                markDisconnected("send: ${e.javaClass.simpleName}: ${e.message}")
                 if (!message.replayable) throw e
             }
         }
@@ -150,7 +150,7 @@ class MeshSession private constructor(
                 if (message !is Heartbeat) onMessageReceived?.invoke(message)
             } catch (e: Exception) {
                 if (!job.isActive) return
-                markDisconnected()
+                markDisconnected("read: ${e.javaClass.simpleName}: ${e.message}")
                 return
             }
         }
@@ -167,7 +167,7 @@ class MeshSession private constructor(
             // (peer asleep, TCP send buffer full) must never prevent us from noticing a dead
             // connection. Do NOT gate this on a successful lock acquisition.
             if (System.currentTimeMillis() - lastReceivedAt > idleTimeoutMs) {
-                markDisconnected()
+                markDisconnected("heartbeat idle timeout")
                 continue
             }
 
@@ -189,7 +189,7 @@ class MeshSession private constructor(
             try {
                 MeshMessage.write(out, Heartbeat)
             } catch (e: Exception) {
-                markDisconnected()
+                markDisconnected("heartbeat write: ${e.javaClass.simpleName}: ${e.message}")
             }
         } finally {
             sendMutex.unlock()
@@ -204,7 +204,8 @@ class MeshSession private constructor(
         return true
     }
 
-    private fun markDisconnected() {
+    private fun markDisconnected(reason: String) {
+        DebugLog.write("MeshSession disconnected: $reason")
         if (transitionTo(MeshSessionState.DISCONNECTED)) {
             try { socket?.close() } catch (e: Exception) { /* already closing */ }
         }

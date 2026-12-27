@@ -12,8 +12,14 @@ namespace Mesh.App;
 /// <summary>Finds responding hosts on at most two directly attached private IPv4 /24 LANs.</summary>
 internal static class LanScanner
 {
+    internal static HashSet<string> LocalAddresses() => NetworkInterface.GetAllNetworkInterfaces()
+        .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+        .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
+        .Select(a => a.Address.ToString()).ToHashSet(StringComparer.Ordinal);
+
     public static async Task<IReadOnlyList<string>> ScanAsync(CancellationToken token)
     {
+        var ownAddresses = LocalAddresses();
         var networks = NetworkInterface.GetAllNetworkInterfaces()
             .Where(n => n.OperationalStatus == OperationalStatus.Up &&
                 n.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel))
@@ -32,7 +38,8 @@ internal static class LanScanner
             .DistinctBy(a => $"{a[0]}.{a[1]}.{a[2]}").Take(2).ToList();
         using var limit = new SemaphoreSlim(24);
         var probes = networks.SelectMany(a => Enumerable.Range(1, 254)
-            .Where(last => last != a[3]).Select(async last =>
+            .Where(last => last != a[3] && !ownAddresses.Contains($"{a[0]}.{a[1]}.{a[2]}.{last}"))
+            .Select(async last =>
             {
                 await limit.WaitAsync(token);
                 try

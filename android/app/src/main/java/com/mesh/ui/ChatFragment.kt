@@ -244,6 +244,13 @@ class ChatMessageAdapter(
             // Only the bubble opens the menu. The empty space beside it is background, and a tap
             // there clears the open popup and any selection (see the recycler's touch listener).
             bubbleText.setOnTouchListener { _, event -> bubbleDetector.onTouchEvent(event); false }
+            if (view.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK ==
+                android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) {
+                bubbleText.setTextIsSelectable(false)
+                bubbleText.isFocusable = true
+                bubbleText.setOnClickListener { onTap?.invoke() }
+                bubbleText.setOnLongClickListener { onTap?.invoke(); true }
+            }
         }
 
         fun bind(onTap: () -> Unit) {

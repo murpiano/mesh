@@ -10,13 +10,13 @@ import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 /** Shared-storage backend; it never escalates OS access and never edits a file in place. */
-class ExplorerStore(roots: List<File>, private val permitted: () -> Boolean = { true }) : Closeable {
+class ExplorerStore(roots: List<File>, private val permitted: () -> Boolean = { true }) : ExplorerBackend {
     private data class Upload(val destination: File, val temporary: File, val expected: String, val size: Long, val stream: RandomAccessFile)
     private val roots = roots.map { it.canonicalFile }
     private val uploads = mutableMapOf<String, Upload>()
     private val gate = Mutex()
     @Volatile private var closed = false
-    suspend fun execute(q: ExplorerPacket): ExplorerPacket = withContext(Dispatchers.IO) {
+    override suspend fun execute(q: ExplorerPacket): ExplorerPacket = withContext(Dispatchers.IO) {
         gate.withLock {
             try {
                 check(!closed) { "Device disconnected." }
@@ -134,5 +134,5 @@ class ExplorerStore(roots: List<File>, private val permitted: () -> Boolean = { 
         else if (!file.exists() || expected.isEmpty() || entry(file).version != expected) throw IOException("File changed. Refresh before overwriting or deleting it.")
     }
     override fun close() { closed = true }
-    suspend fun dispose() = withContext(Dispatchers.IO) { gate.withLock { closed = true; uploads.keys.toList().forEach(::abort) } }
+    override suspend fun dispose() = withContext(Dispatchers.IO) { gate.withLock { closed = true; uploads.keys.toList().forEach(::abort) } }
 }

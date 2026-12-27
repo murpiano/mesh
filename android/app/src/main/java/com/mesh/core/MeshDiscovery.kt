@@ -20,7 +20,9 @@ data class DiscoveredDevice(
     val supportsClipboard: Boolean = false,
     val supportsCastReceiver: Boolean = false,
     val supportsRemoteControl: Boolean = false,
-    val supportsShareState: Boolean = false
+    val supportsShareState: Boolean = false,
+    val supportsCastState: Boolean = false,
+    val supportsTrustProbe: Boolean = false
 )
 
 /**
@@ -71,6 +73,8 @@ class MeshDiscovery(context: Context) {
             setAttribute("cast-receiver", "1")
             setAttribute("jpeg", "1")
             setAttribute("share-state", "1")
+            setAttribute("cast-state", "1")
+            setAttribute("trust-probe", "1")
         }
 
         val listener = object : NsdManager.RegistrationListener {
@@ -200,7 +204,9 @@ class MeshDiscovery(context: Context) {
                             info.attributes["clipboard"]?.toString(Charsets.UTF_8) == "1",
                             info.attributes["cast-receiver"]?.toString(Charsets.UTF_8) == "1",
                             info.attributes["control"]?.toString(Charsets.UTF_8) == "1",
-                            info.attributes["share-state"]?.toString(Charsets.UTF_8) == "1"))
+                            info.attributes["share-state"]?.toString(Charsets.UTF_8) == "1",
+                            info.attributes["cast-state"]?.toString(Charsets.UTF_8) == "1",
+                            info.attributes["trust-probe"]?.toString(Charsets.UTF_8) == "1"))
                     }
                     resolveNext(onFound)
                 }

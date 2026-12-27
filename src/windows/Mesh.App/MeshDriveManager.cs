@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32;
 using Mesh.Core;
@@ -17,6 +18,7 @@ internal sealed class MeshDriveManager
 {
     private readonly string _statePath = Path.Combine(MeshApp.DataDir, "network_drives.json");
     private readonly ConcurrentDictionary<string, string> _letters;
+    private readonly SemaphoreSlim _mappingGate = new(1, 1);
 
     public MeshDriveManager()
     {
@@ -29,6 +31,13 @@ internal sealed class MeshDriveManager
     public bool HasMappings => !_letters.IsEmpty;
 
     public async Task ReconnectIfNeededAsync(string peer)
+    {
+        await _mappingGate.WaitAsync();
+        try { await ReconnectCoreAsync(peer); }
+        finally { _mappingGate.Release(); }
+    }
+
+    private async Task ReconnectCoreAsync(string peer)
     {
         if (!_letters.TryGetValue(peer, out var drive)) return;
         if (await RunNetUseAsync("use", drive) != 0)
@@ -48,11 +57,28 @@ internal sealed class MeshDriveManager
 
     public async Task<string> ConnectAsync(string peer, string? displayName = null)
     {
+        // ShareState, ShareReply and an explicit open can arrive together.
+        // One mapping operation owns drive-letter selection and state persistence.
+        await _mappingGate.WaitAsync();
+        try { return await ConnectCoreAsync(peer, displayName); }
+        finally { _mappingGate.Release(); }
+    }
+
+    private async Task<string> ConnectCoreAsync(string peer, string? displayName)
+    {
         if (!Guid.TryParse(peer, out _)) throw new IOException("Invalid device ID.");
         if (_letters.TryGetValue(peer, out var existing))
         {
             if (await RunNetUseAsync("use", existing) == 0)
             {
+                // `net use X:` also succeeds for a remembered but disconnected
+                // mapping. Restore it before asking Explorer to open the drive.
+                if (!await Task.Run(() => Directory.Exists(existing + "\\")))
+                {
+                    var restored = await RunNetUseAsync("use", existing,
+                        $"http://127.0.0.1:{MeshWebDavBridge.Port}/{peer}/", "/persistent:yes");
+                    if (restored != 0) throw new IOException("Windows could not restore the network drive (net use: " + restored + ").");
+                }
                 if (displayName != null) SetDisplayName(peer, displayName);
                 return existing;
             }
@@ -62,8 +88,19 @@ internal sealed class MeshDriveManager
         await EnsureWebClientAsync();
         var used = DriveInfo.GetDrives().Select(d => d.Name[0]).ToHashSet();
         foreach (var letter in _letters.Values) used.Add(letter[0]);
-        var chosen = Enumerable.Range('D', 'Z' - 'D' + 1).Select(c => (char)c)
-            .Reverse().FirstOrDefault(c => !used.Contains(c));
+        // DriveInfo omits disconnected persistent mappings. Never offer their
+        // letters to `net use`, which would wait for a hidden replacement prompt.
+        using (var network = Registry.CurrentUser.OpenSubKey("Network"))
+            foreach (var key in network?.GetSubKeyNames() ?? Array.Empty<string>())
+                if (key.Length == 1) used.Add(char.ToUpperInvariant(key[0]));
+        char chosen = default;
+        foreach (var candidate in Enumerable.Range('D', 'Z' - 'D' + 1).Select(c => (char)c).Reverse())
+        {
+            if (used.Contains(candidate)) continue;
+            if (await RunNetUseAsync("use", candidate + ":") == 0) continue;
+            chosen = candidate;
+            break;
+        }
         if (chosen == default) throw new IOException("No drive letter is available.");
         var drive = chosen + ":";
         var url = $"http://127.0.0.1:{MeshWebDavBridge.Port}/{peer}/";
@@ -77,6 +114,13 @@ internal sealed class MeshDriveManager
     }
 
     public void SetDisplayName(string peer, string name)
+    {
+        // Shell.NameSpace may enumerate the drive through this app's WebDAV
+        // bridge. Keep the UI free to deliver the peer's explorer replies.
+        _ = Task.Run(() => SetDisplayNameCore(peer, name));
+    }
+
+    private void SetDisplayNameCore(string peer, string name)
     {
         var drive = LetterFor(peer);
         if (drive == null || string.IsNullOrWhiteSpace(name)) return;
@@ -115,6 +159,13 @@ internal sealed class MeshDriveManager
 
     public async Task DisconnectAsync(string peer)
     {
+        await _mappingGate.WaitAsync();
+        try { await DisconnectCoreAsync(peer); }
+        finally { _mappingGate.Release(); }
+    }
+
+    private async Task DisconnectCoreAsync(string peer)
+    {
         if (!_letters.TryGetValue(peer, out var drive)) return;
         var exit = await RunNetUseAsync("use", drive, "/delete", "/y");
         if (exit != 0 && await RunNetUseAsync("use", drive) == 0)
@@ -135,12 +186,21 @@ internal sealed class MeshDriveManager
     private static async Task<int> RunNetUseAsync(params string[] args)
     {
         var info = new ProcessStartInfo("net.exe") { UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true };
+            RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
         foreach (var arg in args) info.ArgumentList.Add(arg);
         using var process = Process.Start(info) ?? throw new IOException("net.exe could not start.");
+        process.StandardInput.Close(); // Never confirm replacement of an existing mapping.
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        try { await process.WaitForExitAsync(timeout.Token); }
+        catch (OperationCanceledException)
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync();
+            DebugLog.Write("net use timed out: " + await output + " " + await error);
+            throw new IOException("Windows timed out connecting the network drive. Try opening the folder again.");
+        }
         DebugLog.Write("net use: " + await output + " " + await error);
         return process.ExitCode;
     }

@@ -20,8 +20,11 @@ public sealed class ShareAccessStore
 
     public bool Own(string peer) => _records.GetValueOrDefault(peer)?.Own ?? false;
     public bool Remote(string peer) => _records.GetValueOrDefault(peer)?.Remote ?? false;
+    public bool Granted(string peer) => _records.GetValueOrDefault(peer)?.Granted ?? false;
     public void SetOwn(string peer, bool enabled) => Set(peer, old => old with { Own = enabled });
-    public void SetRemote(string peer, bool enabled, string name) => Set(peer, old => old with { Remote = enabled, Name = name });
+    public void SetRemote(string peer, bool enabled, string name) => Set(peer, old => old with
+        { Remote = enabled, Granted = old.Granted || enabled, Name = name });
+    public void SetGranted(string peer, string name) => Set(peer, old => old with { Granted = true, Name = name });
     public void Forget(string peer)
     {
         if (_records.Remove(peer)) Save();
@@ -42,5 +45,5 @@ public sealed class ShareAccessStore
         File.Move(temp, _path, true);
     }
 
-    public sealed record ShareRecord(bool Own = false, bool Remote = false, string Name = "");
+    public sealed record ShareRecord(bool Own = false, bool Remote = false, string Name = "", bool Granted = false);
 }

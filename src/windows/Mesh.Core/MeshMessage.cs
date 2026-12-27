@@ -17,6 +17,9 @@ public abstract class MeshMessage
     private const byte CastSettingsTag = 0x0A;
     private const byte ControlTag = 0x0C;
     private const byte ShareStateTag = 0x0E;
+    private const byte CastStateTag = 0x0F;
+    private const byte ShareRequestTag = 0x10;
+    private const byte ShareReplyTag = 0x11;
 
     /// <summary>Whether a message that could not be sent is worth sending later, once the link is
     /// back. False for anything whose meaning depends on the moment it was sent.</summary>
@@ -75,6 +78,13 @@ public abstract class MeshMessage
                 await PairingProtocol.WriteByteAsync(stream, ShareStateTag);
                 await PairingProtocol.WriteByteAsync(stream, share.Enabled ? (byte)1 : (byte)0);
                 break;
+            case ShareRequestMessage:
+                await PairingProtocol.WriteByteAsync(stream, ShareRequestTag);
+                break;
+            case ShareReplyMessage reply:
+                await PairingProtocol.WriteByteAsync(stream, ShareReplyTag);
+                await PairingProtocol.WriteByteAsync(stream, reply.Accepted ? (byte)1 : (byte)0);
+                break;
             case ChatSendMessage send:
                 await PairingProtocol.WriteByteAsync(stream, ChatSendTag);
                 await PairingProtocol.WriteStringAsync(stream, send.Id);
@@ -131,6 +141,11 @@ public abstract class MeshMessage
                 await PairingProtocol.WriteStringAsync(stream, castStop.CastId);
                 await PairingProtocol.WriteStringAsync(stream, castStop.Reason);
                 break;
+            case CastStateMessage castState:
+                await PairingProtocol.WriteByteAsync(stream, CastStateTag);
+                await PairingProtocol.WriteStringAsync(stream, castState.OutgoingId);
+                await PairingProtocol.WriteStringAsync(stream, castState.ReceivingId);
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(message), "Unknown message type.");
         }
@@ -146,6 +161,8 @@ public abstract class MeshMessage
             0x0B => new ExplorerMessage(await ExplorerProtocol.ReadAsync(stream)),
             ControlTag => new ControlMessage(await ControlProtocol.ReadAsync(stream)),
             ShareStateTag => new ShareStateMessage(await PairingProtocol.ReadByteAsync(stream) == 1),
+            ShareRequestTag => new ShareRequestMessage(),
+            ShareReplyTag => new ShareReplyMessage(await PairingProtocol.ReadByteAsync(stream) == 1),
             ChatSendTag => await ReadChatSendAsync(stream),
             HeartbeatTag => new HeartbeatMessage(),
             GoodbyeTag => new GoodbyeMessage(),
@@ -158,6 +175,8 @@ public abstract class MeshMessage
                 await PairingProtocol.ReadStringAsync(stream)),
             CastSettingsTag => new CastSettingsMessage(await PairingProtocol.ReadStringAsync(stream),
                 await CastSettings.ReadAsync(stream)),
+            CastStateTag => new CastStateMessage(await PairingProtocol.ReadStringAsync(stream),
+                await PairingProtocol.ReadStringAsync(stream)),
             _ => throw new InvalidDataException($"Unknown message tag: {tag}")
         };
     }
@@ -328,6 +347,15 @@ public sealed class CastStopMessage(string castId, string reason) : MeshMessage
     public string Reason { get; } = reason;
 }
 
+/// <summary>Sender and accepted receiver cast ids; empty means inactive in that direction.
+/// A receiver's empty id does not stop the peer's sender.</summary>
+public sealed class CastStateMessage(string outgoingId, string receivingId) : MeshMessage
+{
+    public override bool Replayable => false;
+    public string OutgoingId { get; } = outgoingId;
+    public string ReceivingId { get; } = receivingId;
+}
+
 public sealed class HeartbeatMessage : MeshMessage;
 
 /// <summary>Sent once, right before an intentional (user-initiated) disconnect, so the peer
@@ -339,4 +367,15 @@ public sealed class ShareStateMessage(bool enabled) : MeshMessage
 {
     public override bool Replayable => false;
     public bool Enabled { get; } = enabled;
+}
+
+public sealed class ShareRequestMessage : MeshMessage
+{
+    public override bool Replayable => false;
+}
+
+public sealed class ShareReplyMessage(bool accepted) : MeshMessage
+{
+    public override bool Replayable => false;
+    public bool Accepted { get; } = accepted;
 }

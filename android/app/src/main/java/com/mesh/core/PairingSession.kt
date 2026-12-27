@@ -40,6 +40,8 @@ enum class PairingResult {
     PAIRED,
     /** Both sides already trusted each other; no PIN needed. */
     RECONNECTED,
+    /** A silent mutual-trust check, with no pairing or app session. */
+    PROBED,
     /** TCP/TLS/protocol-transport failure, including timeouts. UI: "Connection failed". */
     CONNECTION_FAILED,
     /** Connected, but PIN rejected/declined/timed out or nonce check failed. UI: "Pairing failed". */
@@ -122,6 +124,10 @@ class PairingSession private constructor(
     var peerUuid: String? = null
         private set
     var peerName: String? = null
+        private set
+    var peerRequestedTrustProbe: Boolean = false
+        private set
+    var peerRequestedManualConnect: Boolean = false
         private set
 
     /** Budget for the local prompt, and separately for awaiting the peer's confirm byte. */
@@ -233,10 +239,13 @@ class PairingSession private constructor(
      * read by whichever side needs it: the listener, when deciding whether to prompt before a
      * trusted reconnect.
      */
-    suspend fun exchangeManualIntent(isManualConnect: Boolean): Boolean = withContext(Dispatchers.IO) {
+    suspend fun exchangeManualIntent(isManualConnect: Boolean, isTrustProbe: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         socket.soTimeout = NETWORK_TIMEOUT_MS
-        PairingProtocol.writeByte(output, if (isManualConnect) PairingProtocol.YES else PairingProtocol.NO)
-        PairingProtocol.readByte(input) == PairingProtocol.YES
+        PairingProtocol.writeByte(output, if (isTrustProbe) 2 else if (isManualConnect) PairingProtocol.YES else PairingProtocol.NO)
+        val peerIntent = PairingProtocol.readByte(input)
+        peerRequestedTrustProbe = peerIntent == 2
+        peerRequestedManualConnect = peerIntent == PairingProtocol.YES
+        peerIntent == PairingProtocol.YES
     }
 
     /** Protocol step 3. Returns true only if BOTH sides trust each other. */
@@ -362,6 +371,9 @@ class PairingSession private constructor(
                 "storedFingerprint=${dao.findByUuid(uuid)?.fingerprint}")
             val mutuallyTrusted = exchangeTrust(trust == PeerTrust.TRUSTED)
             DebugLog.write("PairingSession.run: mutuallyTrusted=$mutuallyTrusted")
+            if (peerRequestedTrustProbe) {
+                return outcome(PairingResult.PROBED, if (mutuallyTrusted) "Trusted." else "Not mutually trusted.")
+            }
             if (mutuallyTrusted) {
                 // Mutual certificate trust authorizes manual reconnects too. Keep the
                 // acknowledgement byte so older dialers remain compatible.

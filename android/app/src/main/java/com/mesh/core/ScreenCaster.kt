@@ -237,7 +237,6 @@ class ScreenCaster(
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, next.width, next.height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
-                // Give changing scenes a variable bitrate budget when the encoder supports it.
                 if (capabilities.encoderCapabilities.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR))
                     setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
                 setInteger(MediaFormat.KEY_FRAME_RATE, next.frameRate)
@@ -288,6 +287,12 @@ class ScreenCaster(
 
     private suspend fun pumpFrames(encoder: MediaCodec) {
         val info = MediaCodec.BufferInfo()
+        val assembler = CastVideoFrameAssembler()
+        var sampleStarted = System.nanoTime()
+        var sampleFrames = 0
+        var sampleBytes = 0L
+        var sampleWriteNs = 0L
+        var sampleMaxWriteNs = 0L
         try {
         while (currentCoroutineContext().isActive && !stopped) {
             val index = try {
@@ -311,13 +316,37 @@ class ScreenCaster(
                 info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 -> CastFrameType.VIDEO_KEY
                 else -> CastFrameType.VIDEO_DELTA
             }
-            if (type != CastFrameType.VIDEO_CONFIG) {
+            val partial = info.flags and MediaCodec.BUFFER_FLAG_PARTIAL_FRAME != 0
+            if (partial) DebugLog.write("ScreenCaster: partial video buffer size=${payload.size} flags=${info.flags}")
+            val frame = assembler.offer(type, info.presentationTimeUs, payload, partial) ?: continue
+            if (frame.type != CastFrameType.VIDEO_CONFIG) {
                 if (!capturedVisible) continue
-                if (waitingForVisibleKeyframe && type != CastFrameType.VIDEO_KEY) continue
-                if (type == CastFrameType.VIDEO_KEY) waitingForVisibleKeyframe = false
+                if (waitingForVisibleKeyframe && frame.type != CastFrameType.VIDEO_KEY) continue
+                if (frame.type == CastFrameType.VIDEO_KEY) waitingForVisibleKeyframe = false
             }
             try {
-                channel.writeFrame(CastFrame(type, info.presentationTimeUs, payload))
+                val writeStarted = System.nanoTime()
+                channel.writeFrame(frame)
+                if (frame.type != CastFrameType.VIDEO_CONFIG) {
+                    val now = System.nanoTime()
+                    val writeNs = now - writeStarted
+                    sampleFrames++
+                    sampleBytes += frame.payload.size
+                    sampleWriteNs += writeNs
+                    sampleMaxWriteNs = maxOf(sampleMaxWriteNs, writeNs)
+                    val elapsedNs = now - sampleStarted
+                    if (elapsedNs >= 5_000_000_000L) {
+                        DebugLog.write("ScreenCaster: output fps=${sampleFrames * 1_000_000_000L / elapsedNs} " +
+                            "kbps=${sampleBytes * 8_000_000L / elapsedNs} " +
+                            "writeAvgMs=${sampleWriteNs / sampleFrames / 1_000_000L} " +
+                            "writeMaxMs=${sampleMaxWriteNs / 1_000_000L}")
+                        sampleStarted = now
+                        sampleFrames = 0
+                        sampleBytes = 0L
+                        sampleWriteNs = 0L
+                        sampleMaxWriteNs = 0L
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

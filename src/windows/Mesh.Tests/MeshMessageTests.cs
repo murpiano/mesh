@@ -6,6 +6,20 @@ namespace Mesh.Tests;
 public class MeshMessageTests
 {
     [Fact]
+    public async Task ShareRequestAndReply_RoundTrip()
+    {
+        using var stream = new MemoryStream();
+        await MeshMessage.WriteAsync(stream, new ShareRequestMessage());
+        await MeshMessage.WriteAsync(stream, new ShareReplyMessage(true));
+        await MeshMessage.WriteAsync(stream, new ShareReplyMessage(false));
+        Assert.Equal(new byte[] { 0x10, 0x11, 1, 0x11, 0 }, stream.ToArray());
+        stream.Position = 0;
+        Assert.IsType<ShareRequestMessage>(await MeshMessage.ReadAsync(stream));
+        Assert.True(Assert.IsType<ShareReplyMessage>(await MeshMessage.ReadAsync(stream)).Accepted);
+        Assert.False(Assert.IsType<ShareReplyMessage>(await MeshMessage.ReadAsync(stream)).Accepted);
+    }
+
+    [Fact]
     public async Task ShareState_RoundTrips()
     {
         using var stream = new MemoryStream();
@@ -109,6 +123,20 @@ public class MeshMessageTests
         Assert.Equal(castId, withoutReason.CastId);
         Assert.Equal("", withoutReason.Reason);
         Assert.Equal("the window was closed", withReason.Reason);
+    }
+
+    [Fact]
+    public async Task CastState_RoundTrips_AndIsNotReplayable()
+    {
+        using var stream = new MemoryStream();
+        var sent = new CastStateMessage("send-1", "");
+        await MeshMessage.WriteAsync(stream, sent);
+        Assert.Equal(0x0F, stream.ToArray()[0]);
+        Assert.False(sent.Replayable);
+        stream.Position = 0;
+        var received = Assert.IsType<CastStateMessage>(await MeshMessage.ReadAsync(stream));
+        Assert.Equal("send-1", received.OutgoingId);
+        Assert.Equal("", received.ReceivingId);
     }
 
     [Fact]

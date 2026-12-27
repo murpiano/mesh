@@ -32,6 +32,7 @@ public sealed class CastSession : IDisposable
     public CastWindow Window { get; }
     public int Port => _listener.Port;
     public string Token { get; }
+    public bool MediaConnected => Volatile.Read(ref _channel) != null;
 
     /// <summary>The settings as both devices last agreed them. Replaced whole, never edited
     /// field by field — see <see cref="CastSettings"/>.</summary>
@@ -108,9 +109,10 @@ public sealed class CastSession : IDisposable
             while (!_lifetime.IsCancellationRequested)
             {
                 var frame = await _video.ReadAsync(_lifetime.Token);
-                // Decode reference frames, but do the expensive pixel conversion only when
-                // caught up. The network reader keeps draining while this worker decodes.
-                Window.Push(frame, render: !_video.HasFrames);
+                // Keep the newest converted picture available even during sustained motion.
+                // Waiting for the queue to become empty could starve the display indefinitely
+                // while scrolling a document; CastWindow replaces any pending older picture.
+                Window.Push(frame);
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
@@ -128,6 +130,7 @@ public sealed class CastSession : IDisposable
             try
             {
                 _channel = await _listener.AcceptAsync(_lifetime.Token);
+                DebugLog.Write("CastSession: media connected");
             }
             catch (OperationCanceledException)
             {

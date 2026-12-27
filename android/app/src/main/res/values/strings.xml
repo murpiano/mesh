@@ -9,6 +9,12 @@
     <string name="dark">Dark</string>
     <string name="light">Light</string>
     <string name="close">Close</string>
+    <string name="folder_sync_failed">Folder sync failed: %1$s</string>
+    <string name="tv_folder_up">Up</string>
+    <string name="tv_folder_refresh">Refresh</string>
+    <string name="tv_folder_loading">Loading…</string>
+    <string name="tv_folder_empty">Folder is empty. Files received from the connected device appear here.</string>
+    <string name="tv_file_viewer_missing">Cannot open this file. Install an app on the TV that supports this file type.</string>
     <string name="blacklist">Blacklist</string>
     <string name="no_blocked_devices">No blocked devices.</string>
     <string name="chat">chat</string>
@@ -17,6 +23,25 @@
     <string name="name">Name</string>
     <string name="modified">Modified</string>
     <string name="share">Share</string>
+    <string name="offer_shared_access">Share your folder</string>
+    <string name="receive_shared_access">Access their folder</string>
+    <string name="request_shared_access">Request access</string>
+    <string name="share_local_folder">Share local folder with this device</string>
+    <string name="open_local_shared_folder">Open shared folder in file manager</string>
+    <string name="open_shared_folder">Open folder %1$s</string>
+    <string name="remote_folder_online">Remote folder online</string>
+    <string name="remote_folder_offline">Remote folder offline</string>
+    <string name="share_change_failed">Cannot change sharing</string>
+    <string name="open_folder_failed">Cannot open folder</string>
+    <string name="file_manager_unavailable">No file manager available to open folder</string>
+    <string name="connect_mesh_for_share">Connect to the device via Mesh</string>
+    <string name="share_request_failed">Could not send request</string>
+    <string name="share_request_title">Shared folder</string>
+    <string name="share_request_message">%1$s requests access to your folder.</string>
+    <string name="allow_share">Allow</string>
+    <string name="decline_share">Decline</string>
+    <string name="share_folder_inaccessible">Folder access unavailable</string>
+    <string name="share_request_declined">Request declined</string>
     <string name="cast_this_screen">Cast this screen</string>
     <string name="cast_sound">Cast sound</string>
     <string name="screen_from_device">Screen from %1$s</string>
@@ -28,6 +53,7 @@
     <string name="stop_casting">Stop casting</string>
     <string name="allow_opening_over_apps">Allow opening over other apps</string>
     <string name="allow_file_access">Allow file access</string>
+    <string name="file_access_settings_unavailable">This Android firmware has no supported file-access permission screen. Folder sharing is unavailable until file access is granted.</string>
     <string name="get_clipboard">Get clipboard</string>
     <string name="send">Send</string>
     <string name="devices">Devices</string>
@@ -39,4 +65,6 @@
     <string name="select_status">select status</string>
     <string name="status">Status</string>
     <string name="state">State</string>
+    <string name="file_tree_unavailable">No folder picker is available on this TV. Mesh cannot grant itself access. A system document picker or file-access permission is required.</string>
+    <string name="shared_folder_choose_hint">Open %1$s. Hold to choose where Mesh stores shared folders.</string>
 </resources>

@@ -70,4 +70,19 @@ class CastSenderTest {
         assertEquals(0, attempts)
         assertTrue(first.closed)
     }
+
+    @Test
+    fun `status is inactive until a waiting sender connects`() = runBlocking {
+        val waiting = Sink().apply { fail = true }
+        val connected = Sink()
+        val states = mutableListOf<Boolean>()
+        val sender = CastSender(waiting, { connected }, 1, initiallyConnected = false)
+        sender.onConnectionChanged = { active -> states.add(active); Unit }
+        assertFalse(sender.isConnected)
+        sender.writeFrame(frame(CastFrameType.VIDEO_KEY))
+        assertTrue(sender.isConnected)
+        assertEquals(listOf(true), states)
+        sender.close()
+        assertFalse(sender.isConnected)
+    }
 }

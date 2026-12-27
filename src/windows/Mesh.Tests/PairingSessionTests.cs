@@ -207,6 +207,50 @@ public class PairingSessionTests(TwoIdentitiesFixture ids) : IClassFixture<TwoId
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TrustProbe_ReportsMutualTrustWithoutOpeningPairingDialog(bool peerTrusted)
+    {
+        var storeA = TempStore();
+        var storeB = TempStore();
+        try
+        {
+            if (peerTrusted)
+                PairedDeviceStore.Upsert(storeA, new PairedDevice
+                {
+                    Uuid = "uuid-b", Name = "Bravo",
+                    Fingerprint = IdentityStore.Fingerprint(ids.CertB), LastIp = "127.0.0.1",
+                    PairedAt = DateTimeOffset.UtcNow
+                });
+            PairedDeviceStore.Upsert(storeB, new PairedDevice
+            {
+                Uuid = "uuid-a", Name = "Alpha",
+                Fingerprint = IdentityStore.Fingerprint(ids.CertA), LastIp = "127.0.0.1",
+                PairedAt = DateTimeOffset.UtcNow
+            });
+            var (server, client) = await ConnectPair(ids.CertA, ids.CertB);
+            using (server)
+            using (client)
+            {
+                var prompt = new FakePrompt(true);
+                var receiving = server.RunAsync("uuid-a", "Alpha", storeA, prompt);
+                await client.ExchangeIdentityAsync("uuid-b", "Bravo");
+                await client.ExchangeManualIntentAsync(false, isTrustProbe: true);
+                var mutual = await client.ExchangeTrustAsync(true);
+                Assert.Equal(peerTrusted, mutual);
+                Assert.Equal(PairingResult.Probed, (await receiving).Result);
+                Assert.Null(prompt.ShownPin);
+                Assert.False(prompt.ReconnectShown);
+            }
+        }
+        finally
+        {
+            File.Delete(storeA);
+            File.Delete(storeB);
+        }
+    }
+
+    [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(false, false)]
