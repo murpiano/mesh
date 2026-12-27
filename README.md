@@ -2,9 +2,7 @@
 
 Русский&emsp;[English](README.en.md)
 
-<p><img src="resources/screenshots/chat-ru.png" width="49.6%" alt="Чат в русской демонстрации Mesh"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/shared-ru.png" width="49.6%" alt="Общая папка в русской демонстрации Mesh"></p>
-
-Русский интерфейс браузерной демонстрации для ПК.
+<p><img src="resources/screenshots/1-ru.png" width="24.5%" alt="Список устройств Android"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/2-ru.png" width="24.5%" alt="Чат с сопряжённым ПК"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/3-ru.png" width="24.5%" alt="Общие папки Android"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/4-ru.png" width="24.5%" alt="Трансляция экрана Android"></p>
 
 ---
 
@@ -21,6 +19,12 @@ Mesh объединяет ПК с Windows, смартфоны Android и сов�
 ## Возможности
 
 Откройте Mesh на обоих устройствах, выберите второе устройство и введите шестизначный код сопряжения. В чате можно отправлять текст и запрашивать текстовый буфер обмена другого устройства. У каждого устройства есть папка `mesh-[device name]`. Папку телефона можно закрепить как сетевой диск Windows; папка ПК появляется в хранилище Android при активном подключении. Устройства могут транслировать экран друг другу, а совместимые телевизоры могут быть доступны для трансляции даже без установленного Mesh.
+
+## Скриншоты
+
+Приём экрана ПК и телевизора на телефоне, общие папки в Проводнике Windows.
+
+<p><img src="resources/screenshots/pc-ru.png" width="32%" alt="Приём экрана ПК на Android"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/tv-ru.png" width="32%" alt="Приём экрана ТВ на Android"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/share.png" width="32%" alt="Папки ТВ и телефона в Проводнике Windows"></p>
 
 ## Как это работает
 
