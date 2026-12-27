@@ -111,6 +111,29 @@ class PairingSessionLoopbackTest {
     }
 
     @Test
+    fun trustProbe_reportsMutualTrustWithoutOpeningPairingDialog() = runBlocking {
+        for (peerTrusted in listOf(true, false)) {
+            val daoA = FakeDao()
+            val daoB = FakeDao()
+            if (peerTrusted) daoA.upsert(PairedDevice(
+                "uuid-b", "Bravo", IdentityStore.fingerprint(idB.first), "127.0.0.1", 1L))
+            daoB.upsert(PairedDevice(
+                "uuid-a", "Alpha", IdentityStore.fingerprint(idA.first), "127.0.0.1", 1L))
+            val (server, client) = connectPair(idA, idB)
+            server.use { client.use {
+                val prompt = FakePrompt(true)
+                val receiving = async { server.run("uuid-a", "Alpha", daoA, prompt) }
+                client.exchangeIdentity("uuid-b", "Bravo")
+                client.exchangeManualIntent(isManualConnect = false, isTrustProbe = true)
+                assertEquals(peerTrusted, client.exchangeTrust(localTrustsPeer = true))
+                assertEquals(PairingResult.PROBED, receiving.await().result)
+                assertNull(prompt.shownPin)
+                assertFalse(prompt.reconnectShown)
+            } }
+        }
+    }
+
+    @Test
     fun handshake_bothSidesComputeSamePin_withDistinctIdentities() = runBlocking {
         for (protocols in listOf(arrayOf("TLSv1.2"), arrayOf("TLSv1.3"))) {
             val (server, client) = connectPair(idA, idB, protocols)

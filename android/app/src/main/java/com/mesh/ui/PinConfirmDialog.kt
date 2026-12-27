@@ -21,11 +21,8 @@ object PinConfirmDialog {
     private fun builder(context: Context) = AlertDialog.Builder(context, R.style.DarkAlertDialog)
 
     private fun colorButtons(dialog: AlertDialog, positive: String, negative: String) {
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(context(dialog).getColor(DarkPopup.colorFor(positive)))
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(context(dialog).getColor(DarkPopup.colorFor(negative)))
+        DarkPopup.colorDialogButtons(dialog, positive, negative)
     }
-
-    private fun context(dialog: AlertDialog) = dialog.context
 
     suspend fun show(
         context: Context,

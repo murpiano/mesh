@@ -1,5 +1,6 @@
 package com.mesh.ui
 
+import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Rect
 import android.view.Gravity
@@ -19,7 +20,7 @@ object DarkPopup {
     // or negative ones read red, everything else stays the shared muted gray. Also used by
     // PinConfirmDialog so every popup/dialog in the app colors its buttons the same way.
     private val POSITIVE = setOf("Connect", "Yes", "OK", "Save", "Allow", "Re-pair", "Submit")
-    private val NEGATIVE = setOf("Disconnect", "Unpair", "Delete", "Cancel", "No", "Deny")
+    private val NEGATIVE = setOf("Disconnect", "Unpair", "Delete", "Delete all", "Cancel", "No", "Deny")
 
     // Every label any popup in the app can show. One shared item width is measured from this
     // whole set — not from whichever subset the current call passes — so a 1-item "Copy" popup
@@ -47,6 +48,14 @@ object DarkPopup {
         else -> R.color.text_muted
     }
 
+    /** Android's native AlertDialog button tint can be black despite the dark dialog theme. */
+    fun colorDialogButtons(dialog: AlertDialog, positive: String, negative: String) {
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            ?.setTextColor(dialog.context.getColor(colorFor(positive)))
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
+            ?.setTextColor(dialog.context.getColor(colorFor(negative)))
+    }
+
     /** Shows a popup with one row per entry in [items], in order, centered on the screen
      * regardless of where the triggering tap landed. [onSelected] fires with the clicked item's
      * text. [onDismiss] fires once the popup closes either way (used to clear a
@@ -62,6 +71,8 @@ object DarkPopup {
         onSelected: (String) -> Unit
     ) {
         val context = anchor.context
+        val television = context.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_TYPE_MASK == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
         val itemWidth = fixedItemWidthPx(context)
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -86,19 +97,21 @@ object DarkPopup {
                 setPadding(0, dp(context, 13), 0, dp(context, 13))
                 background = context.getDrawable(R.drawable.popup_item_background)
                 isClickable = true
+                isFocusable = true
             }, LinearLayout.LayoutParams(itemWidth, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
 
         // The default non-focusable mode lets an outside tap reach the view underneath. Long-press
         // actions opt in to focus so their initiating ACTION_UP cannot dismiss this window.
         val popup = PopupWindow(container, itemWidth,
-            LinearLayout.LayoutParams.WRAP_CONTENT, focusable)
+            LinearLayout.LayoutParams.WRAP_CONTENT, focusable || television)
         popup.isOutsideTouchable = true
         popup.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
         popup.elevation = dp(context, 8).toFloat()
         popup.setOnDismissListener {
             if (currentPopup === popup) currentPopup = null
             onDismiss()
+            if (television && anchor.isAttachedToWindow) anchor.requestFocus()
         }
 
         currentPopup?.dismiss()
@@ -130,6 +143,7 @@ object DarkPopup {
             popup.showAsDropDown(anchor, anchor.width - itemWidth, yOffset)
         }
         else popup.showAtLocation(anchor.rootView, Gravity.CENTER, 0, 0)
+        if (television) container.getChildAt(0)?.requestFocus()
     }
 
     /** Widest label in [ALL_LABELS] at the shared 15sp item text size, plus the halved horizontal

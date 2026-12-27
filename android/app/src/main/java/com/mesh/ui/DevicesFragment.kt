@@ -2,6 +2,7 @@ package com.mesh.ui
 
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
@@ -37,6 +38,10 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
 
         adapter = DeviceRowAdapter(mainActivity)
         list.adapter = adapter
+        if (mainActivity.isTelevision) list.itemsCanFocus = true
+        // ListView owns remote OK events when the row itself has no focus.
+        list.setOnItemLongClickListener { _, row, _, _ -> row.performLongClick() }
+        list.setOnItemClickListener { _, row, _, _ -> row.performClick() }
         if (!mainActivity.isTelevision) {
             systemVideoRoutes = SystemVideoRoutes(requireContext()) { view.post { renderDeviceList() } }
             systemVideoRoutes?.start()
@@ -99,7 +104,9 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
             else rows += DeviceRow("system-cast:${route.id}", route.name, true, false,
                 false, false, "", 0, isTelevision = true, systemCastRouteId = route.id)
         }
-        adapter.rows = rows.filterNot(mainActivity::isBlockedInList).sortedBy { it.name.lowercase() }
+        val updated = rows.filterNot(mainActivity::isBlockedInList).sortedBy { it.name.lowercase() }
+        if (adapter.rows == updated) return
+        adapter.rows = updated
         adapter.notifyDataSetChanged()
     }
 
@@ -121,9 +128,9 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
         } ?: ""
         val help = view?.findViewById<TextView>(R.id.receiverHelp) ?: return
         help.text = mainActivity.lastCastResult.ifBlank {
-            if (mainActivity.isTelevision) "Keep Mesh open. Pair with this TV once, then choose Cast this screen on your phone. Paired devices are accepted automatically. Back stops playback; Unpair revokes access." else getString(R.string.cast_routes_help)
+            getString(R.string.cast_routes_help)
         }
-        help.visibility = if (mainActivity.isTelevision && help.text.isNotEmpty()) View.VISIBLE else View.GONE
+        help.visibility = View.GONE
     }
 
     fun renderErrorBanner() {
@@ -143,18 +150,25 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
 
         override fun getCount() = rows.size
         override fun getItem(position: Int) = rows[position]
-        override fun getItemId(position: Int) = position.toLong()
+        private val stableIds = mutableMapOf<String, Long>()
+        override fun hasStableIds() = true
+        override fun getItemId(position: Int) =
+            stableIds.getOrPut(rows[position].uuid) { stableIds.size.toLong() }
 
         override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
-            val view = recycled ?: LayoutInflater.from(parent.context)
+            val view = recycled ?: LayoutInflater.from(mainActivity)
                 .inflate(R.layout.item_device_row, parent, false)
             val row = rows[position]
 
-            view.findViewById<TextView>(R.id.nameText).text = row.name
+            view.findViewById<TextView>(R.id.nameText).apply {
+                text = row.name
+                setTextColor(mainActivity.getColor(R.color.text_primary))
+            }
             view.findViewById<TextView>(R.id.deviceProtocol).apply {
                 alpha = 1f
                 val active = mainActivity.outgoingCast()?.takeIf {
-                    it.target == row.uuid || it.target.equals(row.name, ignoreCase = true)
+                    (it.target == row.uuid || it.target.equals(row.name, ignoreCase = true)) &&
+                        (it.kind != "mesh" || mainActivity.meshMediaConnected)
                 }
                 val sharing = mainActivity.isPeerSharing(row.uuid)
                 visibility = if (active == null && !sharing) View.GONE else View.VISIBLE
@@ -173,6 +187,7 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
                 else -> row.stateLabel
             }
             stateText.text = "$localizedState  ▾"
+            stateText.setTextColor(mainActivity.getColor(R.color.text_secondary))
             if (stateWidthPx > 0) {
                 stateText.layoutParams = stateText.layoutParams.apply { width = stateWidthPx }
             }
@@ -202,6 +217,23 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
                 }
             }
             stateText.contentDescription = "$localizedState: ${row.name}, ${mainActivity.getString(R.string.select_status)}"
+            stateText.isFocusable = mainActivity.isTelevision
+            if (mainActivity.isTelevision) {
+                stateText.setBackgroundResource(R.drawable.row_selector)
+                (view as ViewGroup).descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+                view.setOnKeyListener { _, key, event ->
+                    if (key == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        if (event.action == KeyEvent.ACTION_DOWN) stateText.requestFocus()
+                        true
+                    } else false
+                }
+                stateText.setOnKeyListener { _, key, event ->
+                    if (key == KeyEvent.KEYCODE_DPAD_LEFT) {
+                        if (event.action == KeyEvent.ACTION_DOWN) view.requestFocus()
+                        true
+                    } else false
+                }
+            }
 
             // isActivated, not a background colour: the row's drawable (row_selector) carries
             // both the highlight and the press ripple, and a colour set here would hide them.

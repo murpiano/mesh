@@ -62,7 +62,7 @@ class CastReceiver(
                             val decoder = Decoder()
                             try {
                                 while (isActive && !closed) {
-                                    val next = withTimeoutOrNull(10) { frames.receiveCatching() }
+                                    val next = frames.receiveCastFrameOrTick()
                                     if (next != null) {
                                         if (next.isClosed) break
                                         decoder.push(next.getOrThrow())
@@ -77,7 +77,12 @@ class CastReceiver(
                     } finally { connection.close(); waitingSince = System.nanoTime(); channel = null }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (!closed) ended("Cannot receive this cast: ${e.message}") }
+            catch (e: Exception) {
+                if (!closed) {
+                    DebugLog.write("CastReceiver: ${e.javaClass.simpleName}: ${e.message ?: "no detail"}")
+                    ended("Cannot receive this cast: ${e.message ?: e.javaClass.simpleName}")
+                }
+            }
         }
     }
 
@@ -151,8 +156,24 @@ class CastReceiver(
         }
 
         private fun rebindVideoSurface() {
-            val next = outputSurface
+            val next = outputSurface?.takeIf { it.isValid }
             if (next === activeSurface) return
+            // A window transition can briefly have no Surface. Keep decoding references,
+            // but do not render to the destroyed window while its replacement is created.
+            if (next == null) {
+                activeSurface = null
+                return
+            }
+            val current = video
+            if (current != null) {
+                try {
+                    current.setOutputSurface(next)
+                    activeSurface = next
+                    return
+                } catch (e: Exception) {
+                    DebugLog.write("CastReceiver: surface switch requires decoder restart: ${e.javaClass.simpleName}")
+                }
+            }
             release(video); video = null; waitingKey = true; announced = false
             activeSurface = next
             configureVideo()
@@ -160,17 +181,25 @@ class CastReceiver(
 
         private fun configureVideo() {
             val config = videoConfig ?: return
-            val target = activeSurface ?: return
+            val target = activeSurface?.takeIf { it.isValid } ?: return
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,
                 config.width, config.height).apply {
                 setByteBuffer("csd-0", ByteBuffer.wrap(config.sps))
                 setByteBuffer("csd-1", ByteBuffer.wrap(config.pps))
-                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, CastFrame.MAX_PAYLOAD_BYTES)
             }
-            video = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).also {
-                try { it.configure(format, target, null, 0); it.start() }
-                catch (e: Exception) { release(it); throw e }
+            // Use the decoder's normal buffering/reordering. Vendor low-latency paths
+            // are not reliable on every TV; intact reference pictures take priority.
+            val candidate = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            try {
+                candidate.configure(format, target, null, 0)
+                candidate.start()
+            } catch (first: Exception) {
+                val codecName = candidate.name
+                release(candidate)
+                throw IOException("Video decoder $codecName failed at ${config.width}x${config.height}: ${first.javaClass.simpleName}", first)
             }
+            video = candidate
+            DebugLog.write("CastReceiver: video decoder ${candidate.name} ${config.width}x${config.height} normal buffering")
             size(config.width, config.height)
         }
 
@@ -195,7 +224,8 @@ class CastReceiver(
                 repeat(32) {
                     val output = codec.dequeueOutputBuffer(info, 0)
                     if (output >= 0) {
-                        codec.releaseOutputBuffer(output, true)
+                        codec.releaseOutputBuffer(output,
+                            activeSurface?.isValid == true && activeSurface === outputSurface)
                         if (!announced) { announced = true; firstPicture = true; state("Receiving screen") }
                     } else if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         val format = codec.outputFormat

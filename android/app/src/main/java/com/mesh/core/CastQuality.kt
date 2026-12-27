@@ -14,13 +14,13 @@ data class CastProfile(
  */
 object CastQuality {
     /** Bound network load while allowing detailed phone screens and motion on a local LAN. */
-    const val MAX_BITRATE = 32_000_000
+    const val MAX_BITRATE = 16_000_000
 
     /** Below this even a still page looks mushy after a scene change. */
     const val MIN_BITRATE = 1_000_000
 
     private const val FRAME_RATE = 60
-    private const val BITS_PER_PIXEL = 0.14
+    private const val BITS_PER_PIXEL = 0.08
 
     fun profileFor(quality: Int, screenWidth: Int, screenHeight: Int): CastProfile {
         val (width, height) = CastQualityTier.fit(screenWidth, screenHeight, quality)

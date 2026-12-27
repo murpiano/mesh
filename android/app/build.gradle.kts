@@ -12,6 +12,7 @@ android {
         applicationId = "com.mesh"
         minSdk = 26
         targetSdk = 34
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Release builds pass the tag's version: -PmeshVersion=1.2.3 gives versionName 1.2.3
         // and versionCode 10203, so every release installs over the previous one.
         val meshVersion = (findProperty("meshVersion") as String?) ?: "0.1.0"
@@ -93,5 +94,6 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.1")
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
 }

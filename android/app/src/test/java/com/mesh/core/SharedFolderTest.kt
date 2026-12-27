@@ -8,6 +8,30 @@ import java.io.IOException
 import java.nio.file.Files
 
 class SharedFolderTest {
+    @Test fun `received folder stays absent until directory exists`() {
+        val storage = Files.createTempDirectory("mesh-received-visible-").toFile()
+        try {
+            assertNull(SharedFolder.receivedFolder(storage, "Phone", "TV"))
+            val folder = File(storage, "mesh-Phone")
+            folder.writeText("not a directory")
+            assertNull(SharedFolder.receivedFolder(storage, "Phone", "TV"))
+            assertTrue(folder.delete())
+            assertTrue(folder.mkdir())
+            assertEquals(folder, SharedFolder.receivedFolder(storage, "Phone", "TV"))
+        } finally { storage.deleteRecursively() }
+    }
+
+    @Test fun `received folder never aliases own folder or a symlink`() {
+        val storage = Files.createTempDirectory("mesh-received-alias-").toFile()
+        try {
+            val own = File(storage, "mesh-TV").apply { mkdir() }
+            assertNull(SharedFolder.receivedFolder(storage, "TV", "TV"))
+            Files.createSymbolicLink(File(storage, "mesh-Phone").toPath(), own.toPath())
+            assertNull(SharedFolder.receivedFolder(storage, "Phone", "TV"))
+            assertNull(SharedFolder.receivedFolder(storage, "", "TV"))
+        } finally { storage.deleteRecursively() }
+    }
+
     @Test fun `renaming device preserves visible shared files`() {
         val storage = Files.createTempDirectory("mesh-device-name-").toFile()
         try {

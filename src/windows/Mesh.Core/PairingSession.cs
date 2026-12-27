@@ -21,6 +21,8 @@ public enum PairingResult
     Paired,
     /// <summary>Both sides already trusted each other; no PIN needed.</summary>
     Reconnected,
+    /// <summary>A silent mutual-trust check, with no pairing or app session.</summary>
+    Probed,
     /// <summary>TCP/TLS/protocol-transport failure, including timeouts. UI: "Connection failed".</summary>
     ConnectionFailed,
     /// <summary>Connected, but PIN rejected/declined/timed out or nonce check failed. UI: "Pairing failed".</summary>
@@ -96,6 +98,8 @@ public sealed class PairingSession : IDisposable
     /// came from <see cref="AcceptAsync"/> (listening side). The two roles see different prompts
     /// during pairing: the listener sees/shows the PIN, the dialer types it.</summary>
     public bool IsDialer { get; }
+    public bool PeerRequestedTrustProbe { get; private set; }
+    public bool PeerRequestedManualConnect { get; private set; }
 
     /// <summary>The peer is a build that understands control messages
     /// (<see cref="MeshProtocol.Session"/>).</summary>
@@ -262,14 +266,17 @@ public sealed class PairingSession : IDisposable
     /// whichever side needs it: the listener, when deciding whether to prompt before a trusted
     /// reconnect.
     /// </summary>
-    public async Task<bool> ExchangeManualIntentAsync(bool isManualConnect)
+    public async Task<bool> ExchangeManualIntentAsync(bool isManualConnect, bool isTrustProbe = false)
     {
         byte peer = 0;
         await WithNetworkTimeout(async () =>
         {
-            await PairingProtocol.WriteByteAsync(_stream, isManualConnect ? PairingProtocol.Yes : PairingProtocol.No);
+            await PairingProtocol.WriteByteAsync(_stream, isTrustProbe ? (byte)2 :
+                isManualConnect ? PairingProtocol.Yes : PairingProtocol.No);
             peer = await PairingProtocol.ReadByteAsync(_stream);
         });
+        PeerRequestedTrustProbe = peer == 2;
+        PeerRequestedManualConnect = peer == PairingProtocol.Yes;
         return peer == PairingProtocol.Yes;
     }
 
@@ -409,7 +416,10 @@ public sealed class PairingSession : IDisposable
             if (isBlocked != null && isBlocked(PeerUuid!))
                 return Outcome(PairingResult.PairingFailed, "Blocked.");
             trust = CheckTrust(pairedDevicesPath, PeerUuid!, PeerFingerprint);
-            if (await ExchangeTrustAsync(trust == PeerTrust.Trusted))
+            var mutuallyTrusted = await ExchangeTrustAsync(trust == PeerTrust.Trusted);
+            if (PeerRequestedTrustProbe)
+                return Outcome(PairingResult.Probed, mutuallyTrusted ? "Trusted." : "Not mutually trusted.");
+            if (mutuallyTrusted)
             {
                 // Mutual certificate trust authorizes reconnects, including manual ones.
                 // Preserve the acknowledgement byte for compatibility with older peers.

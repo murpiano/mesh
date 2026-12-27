@@ -9,6 +9,12 @@
     <string name="dark">Тёмная</string>
     <string name="light">Светлая</string>
     <string name="close">Закрыть</string>
+    <string name="folder_sync_failed">Ошибка синхронизации папки: %1$s</string>
+    <string name="tv_folder_up">Выше</string>
+    <string name="tv_folder_refresh">Обновить</string>
+    <string name="tv_folder_loading">Загрузка…</string>
+    <string name="tv_folder_empty">Папка пуста. Здесь появятся файлы, полученные с подключённого устройства.</string>
+    <string name="tv_file_viewer_missing">Не удалось открыть файл. Установите на ТВ приложение для этого типа файлов.</string>
     <string name="blacklist">Чёрный список</string>
     <string name="no_blocked_devices">Нет заблокированных устройств.</string>
     <string name="chat">чат</string>
@@ -17,6 +23,25 @@
     <string name="name">Имя</string>
     <string name="modified">Дата изменения</string>
     <string name="share">Расшарить</string>
+    <string name="offer_shared_access">Предоставить общий доступ</string>
+    <string name="receive_shared_access">Получить общий доступ</string>
+    <string name="request_shared_access">Запросить общий доступ</string>
+    <string name="share_local_folder">Предоставить доступ к локальной папке этому устройству</string>
+    <string name="open_local_shared_folder">Открыть общую папку в проводнике</string>
+    <string name="open_shared_folder">Открыть папку %1$s</string>
+    <string name="remote_folder_online">Удалённая папка доступна</string>
+    <string name="remote_folder_offline">Удалённая папка не в сети</string>
+    <string name="share_change_failed">Не удалось изменить общий доступ</string>
+    <string name="open_folder_failed">Не удалось открыть папку</string>
+    <string name="file_manager_unavailable">Нет проводника для открытия папки</string>
+    <string name="connect_mesh_for_share">Подключитесь к устройству по Mesh</string>
+    <string name="share_request_failed">Не удалось отправить запрос</string>
+    <string name="share_request_title">Общий доступ</string>
+    <string name="share_request_message">%1$s запрашивает доступ к вашей папке.</string>
+    <string name="allow_share">Разрешить</string>
+    <string name="decline_share">Отклонить</string>
+    <string name="share_folder_inaccessible">Нет доступа к папке</string>
+    <string name="share_request_declined">Запрос отклонён</string>
     <string name="cast_this_screen">Транслировать экран</string>
     <string name="cast_sound">Транслировать звук</string>
     <string name="screen_from_device">Экран устройства %1$s</string>
@@ -28,6 +53,7 @@
     <string name="stop_casting">Остановить трансляцию</string>
     <string name="allow_opening_over_apps">Открывать поверх других приложений</string>
     <string name="allow_file_access">Разрешить доступ к файлам</string>
+    <string name="file_access_settings_unavailable">В этой прошивке Android нет поддерживаемого экрана разрешения доступа к файлам. Общий доступ к папкам недоступен без этого разрешения.</string>
     <string name="get_clipboard">Получить буфер</string>
     <string name="send">Отправить</string>
     <string name="devices">Устройства</string>
@@ -39,4 +65,6 @@
     <string name="select_status">выбрать статус</string>
     <string name="status">Статус</string>
     <string name="state">Состояние</string>
+    <string name="file_tree_unavailable">На ТВ нет доступного окна выбора папки. Mesh не может выдать себе доступ: нужен системный выбор документов или разрешение доступа к файлам.</string>
+    <string name="shared_folder_choose_hint">Открыть %1$s. Удерживайте, чтобы выбрать место хранения общих папок Mesh.</string>
 </resources>

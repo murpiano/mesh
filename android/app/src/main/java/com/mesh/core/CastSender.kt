@@ -16,16 +16,20 @@ interface CastFrameWriter : Closeable {
 class CastSender(
     initial: CastFrameWriter,
     private val reconnect: suspend () -> CastFrameWriter,
-    private val retryDelayMs: Long = 500
+    private val retryDelayMs: Long = 500,
+    initiallyConnected: Boolean = true
 ) : CastFrameWriter {
     @Volatile private var channel: CastFrameWriter? = initial
     @Volatile private var closed = false
+    @Volatile var isConnected = initiallyConnected
+        private set
     private val gate = Mutex()
     private var videoConfig: CastFrame? = null
     private var audioConfig: CastFrame? = null
     private var visibility: CastFrame? = null
     private var waitingForKeyframe = false
     var onReconnected: (() -> Unit)? = null
+    var onConnectionChanged: ((Boolean) -> Unit)? = null
 
     override suspend fun writeFrame(frame: CastFrame) = gate.withLock {
         when (frame.type) {
@@ -44,6 +48,8 @@ class CastSender(
                     target = reconnect()
                     if (closed) { target.close(); throw IOException("The cast was closed.") }
                     channel = target
+                    isConnected = true
+                    onConnectionChanged?.invoke(true)
                     videoConfig?.let { target.writeFrame(it) }
                     audioConfig?.let { target.writeFrame(it) }
                     visibility?.let { target.writeFrame(it) }
@@ -57,6 +63,10 @@ class CastSender(
             } catch (e: IOException) {
                 channel?.close()
                 channel = null
+                if (isConnected) {
+                    isConnected = false
+                    onConnectionChanged?.invoke(false)
+                }
                 if (closed) throw e
                 if (attempt++ == 0) DebugLog.write("CastSender: reconnecting media (${e.message})")
                 delay((retryDelayMs * attempt).coerceAtMost(5_000))
@@ -66,6 +76,7 @@ class CastSender(
 
     override fun close() {
         closed = true
+        isConnected = false
         channel?.close()
     }
 }

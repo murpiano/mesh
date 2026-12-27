@@ -20,6 +20,7 @@
     <string name="cast_mesh_connect_hint">Connect to %1$s in Devices to cast your screen via Mesh.</string>
     <string name="cast_mesh_offline_hint">Make sure %1$s is reachable on the network, then connect in Devices to cast via Mesh.</string>
     <string name="cast_active_on_device">Casting to %1$s via %2$s.</string>
+    <string name="cast_waiting_for_receiver">Capture is active. Waiting for the receiver connection…</string>
     <string name="cast_peer_busy_sharing">%1$s is busy sharing its screen. Stop casting on %1$s first.</string>
     <string name="cast_selected_app_paused">Shared app is hidden. Open it again to resume the picture, or start a new cast of the entire screen to switch apps.</string>
     <string name="cast_stop_in_android">Stop in Android Cast</string>

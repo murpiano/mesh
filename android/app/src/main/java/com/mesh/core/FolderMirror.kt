@@ -1,6 +1,5 @@
 package com.mesh.core
 
-import android.os.Environment
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.File
@@ -12,42 +11,37 @@ import java.util.Properties
 
 /** A real, user-visible Android folder mirroring a peer's offered folder. */
 class FolderMirror(private val peerId: String, private val name: String, private val stateDir: File,
-                   private val remote: ExplorerEndpoint) : AutoCloseable {
+                   private val remote: ExplorerEndpoint, private val localRoot: String,
+                   private val localStore: ExplorerBackend, private val storageIdentity: String = localRoot) : AutoCloseable {
     private val folderName = SharedFolder.folderName(name).also {
         require(name.isNotBlank() && name.none { c -> c == '/' || c == '\\' || c.isISOControl() }) {
             "Invalid device name for a local folder."
         }
     }
-    val folder = File(Environment.getExternalStorageDirectory(), folderName)
     private val stateFile = File(stateDir, "$peerId.properties")
     private val state = Properties()
-    private val localStore: ExplorerStore
     private val local: ExplorerEndpoint
 
     init {
         if (!stateDir.isDirectory && !stateDir.mkdirs()) throw IOException("Cannot create mirror state.")
         if (stateFile.isFile) stateFile.inputStream().use(state::load)
-        val oldName = state.getProperty("@name")
-        if (oldName != null && oldName != name) {
-            val old = File(folder.parentFile, SharedFolder.folderName(oldName))
-            if (old.isDirectory && !folder.exists() && !old.renameTo(folder))
-                throw IOException("Cannot rename the network folder.")
-        }
-        if (Files.isSymbolicLink(folder.toPath())) throw IOException("Network folder is a symbolic link.")
-        if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot create the network folder.")
+        // A newly selected storage location is not a deletion of the previous mirror.
+        if (state.getProperty("@root") != storageIdentity) state.clear()
+        state.setProperty("@root", storageIdentity)
         state.setProperty("@name", name)
-        localStore = ExplorerStore(listOf(folder))
         local = ExplorerEndpoint { localStore.execute(it) }
     }
 
     /** One metadata pass. Transfer time is additional to the one-second polling interval. */
     suspend fun sync() {
-        val root = ExplorerFiles.list(remote, "").entries.firstOrNull {
-            it.directory && it.name == SharedFolder.folderName(name)
-        } ?: throw IOException("The peer has not shared its folder.")
+        val roots = ExplorerFiles.list(remote, "").entries.filter { it.directory }
+        // The authenticated peer owns the offered root, not its cached display name.
+        val root = roots.singleOrNull() ?: roots.singleOrNull {
+            it.name == SharedFolder.folderName(name)
+        } ?: throw IOException("The peer has not shared one identifiable folder.")
         repeat(256) {
             currentCoroutineContext().ensureActive()
-            val localTree = scan(local, folder.path)
+            val localTree = scan(local, localRoot)
             val remoteTree = scan(remote, root.path)
             val changed = reconcile(localTree, remoteTree, root.path)
             if (!changed) {
@@ -176,7 +170,7 @@ class FolderMirror(private val peerId: String, private val name: String, private
     }
 
     private fun localParent(path: String): String = path.substringBeforeLast('/', "")
-        .takeIf { it.isNotEmpty() }?.let { File(folder, it).path } ?: folder.path
+        .takeIf { it.isNotEmpty() }?.let { "$localRoot/$it" } ?: localRoot
     private fun remoteParent(path: String, tree: Map<String, ExplorerEntry>, root: String): String =
         path.substringBeforeLast('/', "").takeIf { it.isNotEmpty() }?.let {
             tree[it]?.path ?: throw IOException("Parent folder disappeared: $it")
@@ -187,32 +181,29 @@ class FolderMirror(private val peerId: String, private val name: String, private
     }
 
     private suspend fun copyWithConflict(localEntry: ExplorerEntry, remoteEntry: ExplorerEntry, path: String) {
-        val conflict = keepConflict(localEntry)
-        try { copy(remote, remoteEntry, local, localParent(path)) }
-        catch (e: Exception) { conflict.delete(); throw e }
+        keepConflict(localEntry)
+        copy(remote, remoteEntry, local, localParent(path))
     }
 
-    private fun keepConflict(entry: ExplorerEntry): File {
-        val source = File(entry.path)
+    private suspend fun keepConflict(entry: ExplorerEntry) {
+        val source = File(entry.name)
         val stem = source.nameWithoutExtension; val ext = source.extension.let { if (it.isEmpty()) "" else ".$it" }
+        val parent = entry.path.substringBeforeLast('/')
+        val names = ExplorerFiles.list(local, parent).entries.map { it.name }.toSet()
         var index = 1
-        var target: File
-        do { target = File(source.parentFile, "$stem (conflict $index)$ext"); index++ } while (target.exists())
-        Files.copy(source.toPath(), target.toPath())
-        return target
+        var target: String
+        do { target = "$stem (conflict $index)$ext"; index++ } while (target in names)
+        ExplorerFiles.copy(local, entry.copy(name = target), local, parent,
+            replace = { false }, progress = { _, _, _ -> })
     }
 
     private suspend fun sameContent(localEntry: ExplorerEntry, remoteEntry: ExplorerEntry): Boolean {
         if (localEntry.size != remoteEntry.size) return false
         val digest = MessageDigest.getInstance("SHA-256")
-        File(localEntry.path).inputStream().use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
+        ExplorerFiles.readTo(local, localEntry, object : java.io.OutputStream() {
+            override fun write(value: Int) { digest.update(value.toByte()) }
+            override fun write(bytes: ByteArray, offset: Int, length: Int) { digest.update(bytes, offset, length) }
+        })
         val localHash = digest.digest()
         ExplorerFiles.readTo(remote, remoteEntry, object : java.io.OutputStream() {
             override fun write(value: Int) { digest.update(value.toByte()) }
@@ -222,7 +213,7 @@ class FolderMirror(private val peerId: String, private val name: String, private
     }
 
     private suspend fun recordAfter(path: String, remoteRoot: String) {
-        val l = scan(local, folder.path)[path]
+        val l = scan(local, localRoot)[path]
         val r = scan(remote, remoteRoot)[path]
         if (l == null || r == null) state.remove(key(path))
         else state.setProperty(key(path), signature(l) + "|" + signature(r))

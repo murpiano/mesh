@@ -10,12 +10,12 @@
     <Setter.Value>
      <ControlTemplate TargetType="ToggleButton">
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-       <TextBlock Text="{TemplateBinding Content}" FontSize="12"
+       <TextBlock Text="{TemplateBinding Content}" FontSize="16"
                   Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-       <Border x:Name="Track" Width="32" Height="18" CornerRadius="9"
+       <Border x:Name="Track" Width="44" Height="26" CornerRadius="13"
                Background="{DynamicResource ToggleTrackOff}" VerticalAlignment="Center">
-        <Ellipse x:Name="Knob" Width="14" Height="14" Fill="{DynamicResource ToggleKnob}"
-                 HorizontalAlignment="Left" Margin="2,0"/>
+        <Ellipse x:Name="Knob" Width="20" Height="20" Fill="{DynamicResource ToggleKnob}"
+                 HorizontalAlignment="Left" Margin="3,0"/>
        </Border>
       </StackPanel>
       <ControlTemplate.Triggers>
@@ -34,78 +34,36 @@
     </Setter.Value>
    </Setter>
   </Style>
-  <Style x:Key="SharedMenuItem" TargetType="MenuItem">
-   <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
-   <Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="Template">
-    <Setter.Value>
-     <ControlTemplate TargetType="MenuItem">
-      <Border x:Name="Chrome" Background="{DynamicResource BgCard}" Padding="12,7" MinWidth="108">
-       <ContentPresenter ContentSource="Header"/>
-      </Border>
-      <ControlTemplate.Triggers>
-       <Trigger Property="IsHighlighted" Value="True">
-        <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource BgHover}"/>
-       </Trigger>
-      </ControlTemplate.Triggers>
-     </ControlTemplate>
-    </Setter.Value>
-   </Setter>
-  </Style>
  </UserControl.Resources>
  <Grid Margin="0">
-  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-  <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource Divider}"
-          BorderThickness="0,0,0,1" Padding="16,6">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+  <TextBlock x:Name="OfferHeading" Text="Share your folder" Margin="16,20,16,8"
+    FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondary}"/>
+  <Border Grid.Row="1" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource Divider}"
+          BorderThickness="0,0,0,1" Padding="16,12">
    <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <Button x:Name="LocalFolderButton" Content="../mesh-device" FontSize="14" HorizontalAlignment="Left"
+    <Button x:Name="LocalFolderButton" Content="../mesh-device" FontSize="16" HorizontalAlignment="Left"
             Style="{StaticResource TextButton}" Focusable="True" Cursor="Hand"
             ToolTip="Open shared folder in File Explorer" Click="OpenLocalFolder_Click"/>
-    <ToggleButton x:Name="ShareButton" Grid.Column="1" Content="Share" Height="32"
+    <ToggleButton x:Name="ShareButton" Grid.Column="1" Content="Share" Height="40"
       Style="{StaticResource SharedSwitch}" Click="ShareButton_Click"/>
    </Grid>
   </Border>
-  <Border Grid.Row="1" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource Divider}"
-          BorderThickness="0,0,0,1">
-   <Grid Height="34">
-    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="136"/></Grid.ColumnDefinitions>
-    <TextBlock x:Name="NameHeading" Text="Name" FontSize="12" Foreground="{DynamicResource TextSecondary}"
-               VerticalAlignment="Center" Margin="16,0"/>
-    <Border Grid.Column="1" BorderBrush="{DynamicResource Divider}" BorderThickness="1,0,0,0">
-     <TextBlock x:Name="ModifiedHeading" Text="Modified" FontSize="12" Foreground="{DynamicResource TextSecondary}"
-                VerticalAlignment="Center" Margin="8,0"/>
-    </Border>
+  <TextBlock x:Name="ReceiveHeading" Grid.Row="2" Text="Access their folder" Margin="16,32,16,8"
+    FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondary}"/>
+  <Border Grid.Row="3" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource Divider}"
+          BorderThickness="0,0,0,1" Padding="16,12">
+   <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Button x:Name="RequestFolderButton" Content="Request access" FontSize="16"
+      HorizontalAlignment="Left" Style="{StaticResource TextButton}" Click="RequestFolder_Click"/>
+    <Button x:Name="ReceivedFolderButton" Content="" FontSize="16" Visibility="Collapsed"
+      HorizontalAlignment="Left" Style="{StaticResource TextButton}" Click="OpenReceivedFolder_Click"/>
+    <Ellipse x:Name="RemoteStatus" Grid.Column="1" Width="20" Height="20"
+      Fill="{DynamicResource ActionNegative}" VerticalAlignment="Center"
+      ToolTip="Remote folder offline"/>
    </Grid>
   </Border>
-  <Grid Grid.Row="2">
-   <ListBox x:Name="LocalFileList" Style="{StaticResource PlainListBox}" BorderThickness="0"
-     MouseDoubleClick="LocalFile_DoubleClick" MouseRightButtonUp="LocalFile_RightClick">
-    <ListBox.ItemContainerStyle>
-     <Style TargetType="ListBoxItem" BasedOn="{StaticResource PlainListBoxItem}">
-      <Style.Triggers>
-       <Trigger Property="IsMouseOver" Value="True">
-        <Setter Property="Background" Value="{DynamicResource BgHover}"/>
-        <Setter Property="Cursor" Value="Hand"/>
-       </Trigger>
-      </Style.Triggers>
-     </Style>
-    </ListBox.ItemContainerStyle>
-    <ListBox.ItemTemplate>
-     <DataTemplate>
-      <Grid Margin="0,6">
-       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="136"/></Grid.ColumnDefinitions>
-       <TextBlock Text="{Binding Name}" FontSize="14" Foreground="{DynamicResource TextPrimary}"
-         TextTrimming="CharacterEllipsis" Margin="16,0"/>
-       <TextBlock Grid.Column="1" Text="{Binding LastWriteTime, StringFormat=dd.MM.yyyy HH:mm}"
-         FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="8,0"/>
-      </Grid>
-     </DataTemplate>
-    </ListBox.ItemTemplate>
-   </ListBox>
-   <TextBlock x:Name="LocalEmpty" Text="Folder is empty." FontSize="13"
-      Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Top"
-      Margin="16,12" IsHitTestVisible="False"/>
-  </Grid>
  </Grid>
 </UserControl>

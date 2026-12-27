@@ -414,7 +414,13 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
 
     override fun onResume() {
         super.onResume()
+        mainActivity.setReceiveTabVisible(peerUuid, true)
         render()
+    }
+
+    override fun onPause() {
+        mainActivity.setReceiveTabVisible(peerUuid, false)
+        super.onPause()
     }
 
     /** Redraws every control from the settings record both devices last agreed on. Called when
@@ -457,13 +463,21 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
                 }
             }
             receiveStand?.visibility = if (phone) View.GONE else View.VISIBLE
-            receiveFoot?.visibility = if (phone) View.GONE else View.VISIBLE
+            receiveStand?.apply {
+                if (television) setBackgroundResource(R.drawable.cast_tv_legs)
+                else setBackgroundColor(android.graphics.Color.rgb(5, 5, 6))
+                layoutParams = layoutParams.apply {
+                    width = if (television) ViewGroup.LayoutParams.MATCH_PARENT else (16 * density).toInt()
+                    height = ((if (television) 30 else 23) * density).toInt()
+                }
+            }
+            receiveFoot?.visibility = if (phone || television) View.GONE else View.VISIBLE
             receivePlayer?.apply {
                 setBackgroundResource(if (phone) R.drawable.cast_phone_screen else R.drawable.cast_monitor_bezel)
                 clipToOutline = phone
             }
             receiveFoot?.layoutParams = receiveFoot?.layoutParams?.apply {
-                width = ((if (television) 130 else 90) * density).toInt()
+                width = (90 * density).toInt()
             }
         }
         actionArea?.visibility = View.VISIBLE
@@ -508,6 +522,8 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
         if (active != null) {
             stateText?.text = if (active.kind == "google_stream" && !mainActivity.googleScreenStreamReady)
                 getString(R.string.cast_connecting_google_screen)
+            else if (active.kind == "mesh" && !mainActivity.meshMediaConnected)
+                getString(R.string.cast_waiting_for_receiver)
             else if (active.kind == "mesh" && active.target == peerUuid &&
                 mainActivity.castCapturePaused) getString(R.string.cast_selected_app_paused)
             else getString(R.string.cast_active_on_device,
@@ -555,9 +571,9 @@ class CastControlsFragment : Fragment(R.layout.fragment_cast_controls), SurfaceH
         val settings = current()
 
         stateText?.text = when {
-            receiving -> "${arguments?.getString("peerName")} is casting to this phone."
+            receiving -> "${arguments?.getString("peerName")} is casting to this ${if (mainActivity.isTelevision) "TV" else "phone"}."
             !casting -> ""
-            else -> "This phone's screen is on ${mainActivity.peerDisplayName()}." +
+            else -> "This ${if (mainActivity.isTelevision) "TV's" else "phone's"} screen is on ${mainActivity.peerDisplayName()}." +
                 mainActivity.castAudioError.takeIf { it.isNotBlank() }?.let { "\n$it Video continues." }.orEmpty()
         }
         stateText?.visibility = if (!casting && !receiving) View.GONE else View.VISIBLE

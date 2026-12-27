@@ -13,6 +13,13 @@ object SharedFolder {
         .map { if (it == '/' || it == '\\' || it.isISOControl()) '_' else it }.joinToString("")
         .trimEnd('.', ' ').ifBlank { "device" }
 
+    /** A received path is visible only after a real, distinct local directory exists. */
+    fun receivedFolder(storageRoot: File, peerName: String, localName: String): File? {
+        if (peerName.isBlank() || folderName(peerName) == folderName(localName)) return null
+        val folder = File(storageRoot, folderName(peerName))
+        return folder.takeIf { it.isDirectory && !Files.isSymbolicLink(it.toPath()) }
+    }
+
     /** One user-visible folder for this device, shared with each authenticated peer. */
     fun openVisible(storageRoot: File, deviceName: String = "my-mesh", previousName: String? = null): File {
         val folder = File(storageRoot, if (deviceName == "my-mesh") deviceName else folderName(deviceName))

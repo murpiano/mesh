@@ -21,6 +21,8 @@ public class DiscoveredDevice
     public bool SupportsRemoteControl { get; set; }
     public bool SupportsJpeg { get; set; }
     public bool SupportsShareState { get; set; }
+    public bool SupportsCastState { get; set; }
+    public bool SupportsTrustProbe { get; set; }
 }
 
 /// <summary>Raised/reported when mDNS cannot be used (no interface, socket blocked, ...).</summary>
@@ -105,6 +107,8 @@ public class MeshDiscovery : IDisposable
             profile.AddProperty("control", "1");
             profile.AddProperty("jpeg", "1");
             profile.AddProperty("share-state", "1");
+            profile.AddProperty("cast-state", "1");
+            profile.AddProperty("trust-probe", "1");
 
             _discovery!.Advertise(profile);
             EnsureStarted();
@@ -262,7 +266,7 @@ public class MeshDiscovery : IDisposable
                     if (_queriedHosts.Add(target)) hostsToQuery.Add(srv.Target);
                     continue;
                 }
-                var signature = $"{uuid}|{ip}|{srv.Port}|{props.GetValueOrDefault("name")}|{props.GetValueOrDefault(CastTxtKey)}|{props.GetValueOrDefault("explorer")}|{props.GetValueOrDefault("shared")}|{props.GetValueOrDefault("clipboard")}|{props.GetValueOrDefault("control")}|{props.GetValueOrDefault("jpeg")}|{props.GetValueOrDefault("share-state")}";
+                var signature = $"{uuid}|{ip}|{srv.Port}|{props.GetValueOrDefault("name")}|{props.GetValueOrDefault(CastTxtKey)}|{props.GetValueOrDefault("explorer")}|{props.GetValueOrDefault("shared")}|{props.GetValueOrDefault("clipboard")}|{props.GetValueOrDefault("control")}|{props.GetValueOrDefault("jpeg")}|{props.GetValueOrDefault("share-state")}|{props.GetValueOrDefault("cast-state")}|{props.GetValueOrDefault("trust-probe")}";
                 if (isCast) signature += "|" + props.GetValueOrDefault("fn");
                 if (_emitted.TryGetValue(instance, out var prev) && prev == signature) continue;
                 _emitted[instance] = signature;
@@ -291,7 +295,9 @@ public class MeshDiscovery : IDisposable
                     SupportsClipboard = props.GetValueOrDefault("clipboard") == "1",
                     SupportsRemoteControl = props.GetValueOrDefault("control") == "1",
                     SupportsJpeg = props.GetValueOrDefault("jpeg") == "1",
-                    SupportsShareState = props.GetValueOrDefault("share-state") == "1"
+                    SupportsShareState = props.GetValueOrDefault("share-state") == "1",
+                    SupportsCastState = props.GetValueOrDefault("cast-state") == "1",
+                    SupportsTrustProbe = props.GetValueOrDefault("trust-probe") == "1"
                 });
             }
         }

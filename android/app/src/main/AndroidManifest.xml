@@ -48,6 +48,7 @@
              around the new dimensions in MainActivity.onConfigurationChanged instead. -->
         <activity
             android:name=".ui.MainActivity"
+            android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|locale|layoutDirection"
             android:exported="true">
             <intent-filter>

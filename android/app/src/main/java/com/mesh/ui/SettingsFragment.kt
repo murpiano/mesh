@@ -19,7 +19,7 @@ import android.text.Editable
 import android.text.TextWatcher
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
-import androidx.fragment.app.DialogFragment
+import androidx.appcompat.app.AppCompatDialogFragment
 import androidx.lifecycle.lifecycleScope
 import com.mesh.R
 import com.mesh.core.BlockedDevice
@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
  * The Settings screen behind the gear (desktop: the SettingsPage in MainWindow.xaml). So far it
  * holds one thing: the blacklist, and a Remove next to each device that lets it back in.
  */
-class SettingsFragment : DialogFragment(R.layout.fragment_settings) {
+class SettingsFragment : AppCompatDialogFragment(R.layout.fragment_settings) {
     fun draftDeviceName(): String? = view?.findViewById<EditText>(R.id.deviceNameInput)?.text?.toString()
     private var listView: ListView? = null
     private var emptyText: View? = null

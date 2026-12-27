@@ -72,6 +72,14 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
         explorerLabel = view.findViewById(R.id.explorerSectionLabel)
         castTab = view.findViewById(R.id.castSectionTab)
         castLabel = view.findViewById(R.id.castSectionLabel)
+        if (mainActivity.isTelevision) {
+            view.findViewById<View>(R.id.meshTitle).isFocusable = true
+            chatTab?.isFocusable = true
+            explorerTab?.isFocusable = true
+            castTab?.isFocusable = true
+            explorerTab?.nextFocusRightId = R.id.castSectionTab
+            castTab?.nextFocusLeftId = R.id.explorerSectionTab
+        }
         chatTab?.alpha = if (isPaired) 1f else 0.4f
         explorerTab?.alpha = if (isPaired) 1f else 0.4f
         remoteTab = null
@@ -174,6 +182,7 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
     fun showCastSection() = selectSection(Section.CAST)
 
     fun chatChild(): ChatFragment? = childFragmentManager.findFragmentById(R.id.deviceChildContainer) as? ChatFragment
+    fun explorerChild(): ExplorerFragment? = childFragmentManager.findFragmentById(R.id.deviceChildContainer) as? ExplorerFragment
 
     /** Updates the status stripe color and, if the chat section is showing, its Send-enabled
      * state. Called whenever connection state could have changed (mirrors the Windows design's
@@ -190,6 +199,7 @@ class DeviceFragment : Fragment(R.layout.fragment_device) {
         refreshCastSection()
         val remoteAvailable = mainActivity.peerSupportsRemoteControl(peerUuid) && mainActivity.isActivePeer(peerUuid)
         remoteTab?.visibility = if (remoteAvailable) View.VISIBLE else View.GONE
-        if (!remoteAvailable && remoteTab?.isActivated == true) selectSection(Section.CHAT)
+        if (!remoteAvailable && remoteTab?.isActivated == true)
+            selectSection(Section.CHAT)
     }
 }

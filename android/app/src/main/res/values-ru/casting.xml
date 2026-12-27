@@ -20,6 +20,7 @@
     <string name="cast_mesh_connect_hint">Подключитесь к %1$s в списке устройств, чтобы транслировать экран через Mesh.</string>
     <string name="cast_mesh_offline_hint">Убедитесь, что %1$s доступен в сети, затем подключитесь к нему в списке устройств для трансляции через Mesh.</string>
     <string name="cast_active_on_device">Трансляция на %1$s через %2$s.</string>
+    <string name="cast_waiting_for_receiver">Захват включён. Ожидание подключения приёмника…</string>
     <string name="cast_peer_busy_sharing">%1$s занят трансляцией экрана. Сначала остановите трансляцию на %1$s.</string>
     <string name="cast_selected_app_paused">Выбранное приложение скрыто. Откройте его снова для продолжения трансляции или начните новую трансляцию всего экрана, чтобы переключаться между приложениями.</string>
     <string name="cast_stop_in_android">Остановить в настройках Android</string>
