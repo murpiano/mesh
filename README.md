@@ -1,72 +1,66 @@
 <h1><img src="docs/logo.png" width="48" valign="middle" alt=""> Mesh</h1>
 
-<p>
-  <img src="resources/screenshots/1.jpg" width="23.5%" alt="Android device list"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/2.jpg" width="23.5%" alt="Chat with a paired PC"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/3.jpg" width="23.5%" alt="Sharing and receiving folders on Android"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/4.jpg" width="23.5%" alt="Screen casting controls on Android">
-</p>
+Русский&emsp;[English](README.en.md)
+
+<p><img src="resources/screenshots/chat-ru.png" width="49.6%" alt="Чат в русской демонстрации Mesh"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/shared-ru.png" width="49.6%" alt="Общая папка в русской демонстрации Mesh"></p>
+
+Русский интерфейс браузерной демонстрации для ПК.
 
 ---
 
-Mesh connects Windows PCs, Android phones, and compatible Android TVs on the same local network. Pair them to chat, share each device's local folder, and cast a screen between supported devices; TV support is experimental.
+Mesh объединяет ПК с Windows, смартфоны Android и совместимые Android TV в одной локальной сети. Подключайте устройства для переписки, обмена папками и трансляции экрана; поддержка телевизоров экспериментальная.
 
 [![CI](https://github.com/murpiano/mesh/actions/workflows/ci.yml/badge.svg)](https://github.com/murpiano/mesh/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/murpiano/mesh?color=informational)](https://github.com/murpiano/mesh/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-informational)](LICENSE)
 
-[Download](https://github.com/murpiano/mesh/releases/latest)&emsp;[Demo](https://murpiano.github.io/mesh/)
+[Скачать](https://github.com/murpiano/mesh/releases/latest)&emsp;[Демонстрация](https://murpiano.github.io/mesh/)
 
-[What you can do](#what-you-can-do)&emsp;[Install](#install)&emsp;[Rough edges](#rough-edges)
+[Возможности](#возможности)&emsp;[Установка](#установка)&emsp;[Ограничения](#ограничения)
 
-## What you can do
+## Возможности
 
-Open Mesh on both devices, select the other device, and enter the six-digit pairing code. Send text in Chat and request the other device's text clipboard. Each device has a `mesh-[device name]` folder. A shared phone folder can be pinned as a Windows network drive; a shared PC folder appears in Android storage while the devices are connected. Either device can cast its screen to the other, and compatible TVs can appear as casting destinations even without Mesh installed.
+Откройте Mesh на обоих устройствах, выберите второе устройство и введите шестизначный код сопряжения. В чате можно отправлять текст и запрашивать текстовый буфер обмена другого устройства. У каждого устройства есть папка `mesh-[device name]`. Папку телефона можно закрепить как сетевой диск Windows; папка ПК появляется в хранилище Android при активном подключении. Устройства могут транслировать экран друг другу, а совместимые телевизоры могут быть доступны для трансляции даже без установленного Mesh.
 
-## Screenshots
+## Как это работает
 
-Receive a PC or TV screen on your phone, and access shared folders in Windows File Explorer. The [interactive desktop preview](https://murpiano.github.io/mesh/) demonstrates the interface; device features require the installed apps.
+### Обнаружение и сопряжение
 
-<p>
-  <img src="resources/screenshots/pc.jpg" width="32%" alt="Receiving a PC screen on Android"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/tv.jpg" width="32%" alt="Receiving a TV screen on Android"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/share.png" width="32%" alt="TV and phone folders mounted in Windows File Explorer">
-</p>
+Приложения находят друг друга через mDNS в локальной сети. При сопряжении сравнивается шестизначный код, сформированный из сертификатов обоих устройств и новых случайных значений, после чего сертификат другого устройства сохраняется. Последующие подключения используют эту запись доверия.
 
-## How it works
+### Общая папка
 
-### Pairing and discovery
+Папка Android находится в общем хранилище, папка Windows – в документах. Пока приложения подключены и обмен включён, Windows подключает папку телефона через локальный мост WebDAV, а Android копирует папку ПК в общее хранилище.
 
-The apps discover each other through mDNS on the local network. Pairing compares a six-digit code derived from both devices' certificates and fresh random values, then remembers the peer certificate. Later connections use that trust record.
+На телевизорах с Android 10 и новее Mesh использует `Download/Mesh/mesh-[device name]` для своей и полученных папок. Запросите доступ в разделе общих папок и подтвердите его на другом устройстве. Изменения синхронизируются при активных обмене и подключении; полученные копии Android остаются доступны локально после отключения. Если совместимый файловый менеджер не установлен, Mesh предлагает собственный браузер папок для ТВ.
 
-### Shared folder
+### Трансляция экрана
 
-The Android folder is in shared storage; the Windows folder is in Documents. While both apps are connected and sharing is enabled, the Windows app maps the phone's folder through a local WebDAV bridge and the Android app mirrors the PC's folder into shared storage.
+После системного подтверждения приложения могут передавать экран между сопряжёнными устройствами. Варианты подключения к ТВ зависят от отправителя, телевизора и сети. На Android режим Screen (Google Cast) передаёт экран из Mesh и предлагает настройки качества, поворота и звука. Захват звука зависит от версии Android, приложения-источника и приёмника. Для трансляции экрана Windows на Google Cast TV также нужен FFmpeg на ПК или `ffmpeg.exe` рядом с Mesh; в комплект загрузки он не входит.
 
-On Android TVs running Android 10 or newer, Mesh uses `Download/Mesh/mesh-[device name]` for its own folder and received folders. Request access in Shared, then approve it on the other device. Changes synchronize while sharing and the connection remain active; received Android copies remain available locally when disconnected. Mesh includes a TV folder browser when no compatible file manager is installed.
+## Установка
 
-### Screen casting
+[Скачать](https://github.com/murpiano/mesh/releases/latest)
 
-The apps can cast a screen between paired devices after the required system confirmation. TV options use the routes available on the sender and TV; availability depends on the devices and network. On Android, Screen (Google Cast) sends the screen from Mesh and offers picture quality, rotation, and sound controls. Capturing sound depends on the Android version, the source app, and the receiver. Casting the Windows screen to a Google Cast TV also requires FFmpeg installed on the PC or `ffmpeg.exe` beside Mesh; it is not included in the download.
+### Для пользователей
 
-## Install
+Выберите файл для своего устройства. Любой вариант устанавливается или запускается без интернета; для подключения устройства должны находиться в одной локальной сети.
 
-[Download](https://github.com/murpiano/mesh/releases/latest)
-
-### For users
-
-Choose the file for your device. Each file installs or runs without internet access; the two devices need the same local network to connect.
-
-| Device | File |
+| Устройство | Файл |
 |---|---|
-| Windows 10/11, x64 – installer | [Mesh-windows-x64-setup.exe](https://github.com/murpiano/mesh/releases/latest/download/Mesh-windows-x64-setup.exe) |
-| Windows 10/11, x64 – portable ZIP | [Mesh-windows-x64.zip](https://github.com/murpiano/mesh/releases/latest/download/Mesh-windows-x64.zip) |
-| Android 8.0 or newer | [Mesh-android.apk](https://github.com/murpiano/mesh/releases/latest/download/Mesh-android.apk) |
+| Windows 10/11, x64 – установщик | [Mesh-windows-x64-setup.exe](https://github.com/murpiano/mesh/releases/latest/download/Mesh-windows-x64-setup.exe) |
+| Windows 10/11, x64 – переносимый ZIP | [Mesh-windows-x64.zip](https://github.com/murpiano/mesh/releases/latest/download/Mesh-windows-x64.zip) |
+| Android 8.0 или новее | [Mesh-android.apk](https://github.com/murpiano/mesh/releases/latest/download/Mesh-android.apk) |
 
-Use the same APK on compatible Android TVs. TV mode has been tested on an Android 11 television; other TV firmware remains unverified. Install the APK on the TV and open Mesh before pairing. To receive a screen on TV, open the paired device's Cast tab and select Receive.
+На совместимых Android TV используется тот же APK. Режим ТВ проверялся на телевизоре с Android 11; другие прошивки не проверены. Установите APK и откройте Mesh перед сопряжением. Для приёма экрана на ТВ откройте вкладку трансляции сопряжённого устройства и выберите приём.
 
-Run the Windows installer to add Mesh to the Start menu and Installed apps. Extract the optional portable ZIP and run its executable without installation. Install the APK on the phone. Windows may show a SmartScreen warning because the executable is unsigned. The Windows app can be set to launch at startup in Settings. Install a newer release over the existing app. A debug build is a separate Mesh Dev app with separate pairings.
+Установщик Windows добавляет Mesh в меню «Пуск» и список приложений. Переносимый ZIP можно распаковать и запустить без установки. APK установите на телефон. Windows может показать предупреждение SmartScreen: исполняемый файл не подписан. Автозапуск Windows включается в настройках. Новую версию устанавливайте поверх текущей. Отладочная сборка – отдельное приложение Mesh Dev со своими сопряжениями.
 
-To remove Mesh, uninstall it from Windows Installed apps, or delete the portable executable, and uninstall the Android app. Windows settings and pairings remain in `%AppData%\Mesh`; the phone's `mesh-[device name]` folder remains in shared storage. Remove any pinned network drive from Mesh or File Explorer when no longer needed.
+Для удаления используйте список установленных приложений Windows либо удалите переносимый файл, затем удалите приложение Android. Настройки и сопряжения Windows останутся в `%AppData%\Mesh`, папка телефона `mesh-[device name]` – в общем хранилище. Ненужный закреплённый сетевой диск отключите через Mesh или Проводник.
 
-### For developers
+### Для разработчиков
 
-Requires the .NET 8 SDK on Windows for the desktop app, and JDK 17 plus the Android SDK for the phone app. The release workflow builds a Windows installer, a portable executable, and a signed Android APK.
+Для настольного приложения нужен .NET 8 SDK в Windows; для Android – JDK 17 и Android SDK. Процесс выпуска создаёт установщик Windows, переносимый исполняемый файл и подписанный APK.
 
 ```bash
 git clone https://github.com/murpiano/mesh.git
@@ -79,60 +73,60 @@ cd android
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-The desktop executable appears in `publish/`; the debug APK appears in `android/app/build/outputs/apk/debug/`. See [Release assets](.github/workflows/assets.yml) for the signed release builds.
+Исполняемый файл ПК находится в `publish/`, отладочный APK – в `android/app/build/outputs/apk/debug/`. Сборка подписанных выпусков описана в [Release assets](.github/workflows/assets.yml).
 
-## System access
+## Доступ к системе
 
-| What it touches | Why |
+| Доступ | Назначение |
 |---|---|
-| Local network | Discover, pair, chat, transfer files, and cast between devices. |
-| Clipboard | Read text only when you press Get clipboard in Chat. |
-| `%AppData%\Mesh` | Store the Windows identity, pairings, chat, and mapped-drive settings. |
-| Windows network drives and `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | Keep a pinned phone folder available in File Explorer and start Mesh when you sign in while a drive is pinned. |
-| Windows WebClient service | Map the phone folder as a drive; the first pin may request administrator approval to start and configure the service. |
-| Phone `mesh-[device name]` folder | Share the files you place there with paired devices. |
+| Локальная сеть | Обнаружение, сопряжение, чат, передача файлов и экрана. |
+| Буфер обмена | Чтение текста только по нажатию кнопки получения буфера в чате. |
+| `%AppData%\Mesh` | Идентификатор Windows, сопряжения, чат и настройки сетевых дисков. |
+| Сетевые диски Windows и `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | Закрепление папки телефона в Проводнике и запуск Mesh при входе, пока диск закреплён. |
+| Служба Windows WebClient | Подключение папки телефона как диска; при первом закреплении может потребоваться разрешение администратора на запуск и настройку службы. |
+| Папка телефона `mesh-[device name]` | Обмен размещёнными в ней файлами с сопряжёнными устройствами. |
 
-## Requirements
+## Требования
 
-Windows 10/11 x64 and Android 8.0 or newer. Both devices must be on the same reachable local network; discovery also needs multicast traffic. Pinning a network drive needs the Windows WebClient service.
+Windows 10/11 x64 и Android 8.0 или новее. Оба устройства должны быть доступны в одной локальной сети; обнаружение требует многоадресной передачи. Для закрепления сетевого диска нужна служба Windows WebClient.
 
-## Settings
+## Настройки
 
-| What | Where |
+| Данные | Расположение |
 |---|---|
-| Windows identity, pairings, chat, drive mappings | `%AppData%\Mesh` |
-| Phone shared files | `mesh-[device name]` in Android shared storage |
-| Android TV shared files | `Download/Mesh/mesh-[device name]` on Android 10 or newer |
+| Идентификатор Windows, сопряжения, чат и сетевые диски | `%AppData%\Mesh` |
+| Общие файлы телефона | `mesh-[device name]` в общем хранилище Android |
+| Общие файлы Android TV | `Download/Mesh/mesh-[device name]` на Android 10 или новее |
 
-## Testing
+## Проверка
 
 ```bash
 dotnet test src/windows/Mesh.sln
 cd android && ./gradlew testDebugUnitTest assembleDebug lintDebug
 ```
 
-CI runs Windows tests and builds on Windows, and Android tests and builds on Linux.
+CI выполняет тесты и сборку Windows в Windows, тесты и сборку Android – в Linux.
 
-## Where things live
+## Структура проекта
 
 ```text
-android/               Android app and tests
-src/windows/Mesh.Core/ Windows protocol and storage
-src/windows/Mesh.App/  Windows interface and network-drive bridge
-src/windows/Mesh.Tests/ Windows tests
-docs/                  README images
-resources/logo/        Source icon assets
+android/               приложение Android и тесты
+src/windows/Mesh.Core/ протокол и хранилище Windows
+src/windows/Mesh.App/  интерфейс Windows и мост сетевого диска
+src/windows/Mesh.Tests/ тесты Windows
+docs/                  изображения README
+resources/logo/        исходные изображения значка
 ```
 
-The protocol has matching Android and Windows implementations.
+Протокол имеет совместимые реализации для Android и Windows.
 
-## Rough edges
+## Ограничения
 
-- One paired device can be connected at a time.
-- TV support is experimental. File access, file managers, and screen capture depend on the TV firmware. Old nonempty files from earlier TV storage layouts are not automatically deleted.
-- The network drive is usable while the phone and PC are connected; outside the reachable network, File Explorer reports a connection error.
-- TV casting depends on routes supported by the sender, TV, and current network. Android and Windows Google Cast screen streaming is experimental; picture smoothness and sound support vary by receiver. On some TVs, opening a video app may interrupt screen casting; restart the stream if this happens. Windows-to-TV casting needs external FFmpeg; other TV routes may not support screen mirroring.
-- No iOS or macOS app.
+- Одновременно можно подключиться к одному сопряжённому устройству.
+- Поддержка ТВ экспериментальная. Доступ к файлам, файловые менеджеры и захват экрана зависят от прошивки телевизора. Старые непустые файлы из прежних каталогов ТВ автоматически не удаляются.
+- Сетевой диск доступен при подключении телефона и ПК; за пределами доступной сети Проводник сообщает об ошибке соединения.
+- Трансляция на ТВ зависит от отправителя, телевизора и сети. Передача экрана Android и Windows через Google Cast экспериментальная: плавность и звук зависят от приёмника. На некоторых ТВ запуск видеоприложения прерывает трансляцию; в таком случае запустите её заново. Для Windows нужен внешний FFmpeg; другие способы подключения к ТВ могут не поддерживать зеркалирование.
+- Приложений для iOS и macOS нет.
 
 ---
 
