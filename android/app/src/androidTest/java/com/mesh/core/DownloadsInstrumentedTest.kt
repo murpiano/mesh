@@ -8,9 +8,58 @@ import java.util.UUID
 import java.io.File
 import android.os.Environment
 import android.provider.MediaStore
+import android.os.ParcelFileDescriptor
 
 /** Real MediaStore contract test; creates and removes only a unique test folder's rows. */
 class DownloadsInstrumentedTest {
+    @Test fun keepsLogicalNamesWhenUnindexedFilesOccupyDownloads() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val access = AndroidDownloads(context)
+        val tree = DownloadsTree(access, "mesh-collision-test-${UUID.randomUUID()}")
+        val folder = File(Environment.getExternalStorageDirectory(), tree.location)
+        // Shell-owned files reproduce leftovers not owned by the current application.
+        val oldMarker = File(folder, DownloadsNames.encode(DownloadsTree.MARKER))
+        val oldFile = File(folder, "score.txt")
+        fun shell(command: String) {
+            val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+            ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readBytes() }
+        }
+        try {
+            shell("mkdir -p ${folder.path}")
+            shell("cp /proc/version ${oldMarker.path}")
+            shell("cp /proc/version ${oldFile.path}")
+            assertTrue(oldMarker.isFile && oldFile.isFile)
+            val original = oldFile.readText()
+            assertTrue(original.isNotEmpty())
+            assertTrue("Fixtures must not be owned by this application", access.items().none { it.path == tree.location })
+            tree.ensureRoot()
+            assertTrue(tree.children(tree.rootId).isEmpty())
+            val upload = tree.create(tree.rootId, ".mesh-upload-collision.tmp", false)
+            tree.write(upload.id).use { it.write("new file".toByteArray()) }
+            val published = tree.rename(upload.id, "score.txt")
+            val reopened = DownloadsTree(AndroidDownloads(context), tree.folderName)
+            reopened.ensureRoot()
+            assertEquals(listOf("score.txt"), reopened.children(reopened.rootId).map { it.name })
+            assertEquals("new file", reopened.read(published.id, 0, 8).toString(Charsets.UTF_8))
+            reopened.write(published.id).use { it.write("modified".toByteArray()) }
+            assertEquals("modified", reopened.read(published.id, 0, 8).toString(Charsets.UTF_8))
+            reopened.delete(published.id)
+            assertTrue(reopened.children(reopened.rootId).isEmpty())
+            assertEquals(original, oldMarker.readText())
+            assertEquals(original, oldFile.readText())
+            val marker = access.items().single { it.path == tree.location }
+            context.contentResolver.query(access.uri(marker.id), arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                null, null, null)!!.use {
+                assertTrue(it.moveToFirst())
+                assertTrue("Exercise an actual provider collision", it.getString(0).contains(" (1)"))
+            }
+        } finally {
+            access.items().filter { it.path.startsWith(tree.location) }.forEach { access.delete(it.id) }
+            oldMarker.delete()
+            oldFile.delete()
+            folder.delete()
+        }
+    }
     @Test fun publishesNestedDownloadsAndReplacesContents() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val access = AndroidDownloads(context)
