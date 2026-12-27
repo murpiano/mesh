@@ -1,7 +1,7 @@
 <h1><img src="docs/logo.png" width="48" valign="middle" alt=""> Mesh</h1>
 
 <p>
-  <img src="docs/screenshot-desktop.png" width="100%" alt="Illustrative preview of the Windows Shared folders screen">
+  <img src="resources/screenshots/1.jpg" width="23.5%" alt="Android device list"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/2.jpg" width="23.5%" alt="Chat with a paired PC"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/3.jpg" width="23.5%" alt="Sharing and receiving folders on Android"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/4.jpg" width="23.5%" alt="Screen casting controls on Android">
 </p>
 
 ---
@@ -22,10 +22,10 @@ Open Mesh on both devices, select the other device, and enter the six-digit pair
 
 ## Screenshots
 
-The images are illustrative English-language interface previews with sample devices and files. The [interactive desktop settings preview](https://murpiano.github.io/mesh/) demonstrates the interface and authorship badge; device features require the installed apps.
+Receive a PC or TV screen on your phone, and access shared folders in Windows File Explorer. The [interactive desktop preview](https://murpiano.github.io/mesh/) demonstrates the interface; device features require the installed apps.
 
 <p>
-  <img src="docs/screenshot-phone.png" width="392" alt="Illustrative preview of the Android Devices screen">
+  <img src="resources/screenshots/pc.jpg" width="32%" alt="Receiving a PC screen on Android"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/tv.jpg" width="32%" alt="Receiving a TV screen on Android"><img src="docs/screenshot-gap.png" width="4" height="1" alt=""><img src="resources/screenshots/share.png" width="32%" alt="TV and phone folders mounted in Windows File Explorer">
 </p>
 
 ## How it works

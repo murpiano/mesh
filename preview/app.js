@@ -8,7 +8,7 @@
 const STR = {
   en: {
     caption: 'Desktop preview',
-    note: 'Interactive preview — click a device to open it, then try chat, shared folders, casting and settings.',
+    note: 'Interactive preview – click a device to open it, then try chat, shared folders, casting and settings.',
     note2: 'The demo is simulated. Device features require the installed Mesh apps.',
 
     devices: 'Devices', status: 'Status', name: 'Name', state: 'State',
@@ -68,7 +68,7 @@ const STR = {
   },
   ru: {
     caption: 'Предпросмотр приложения',
-    note: 'Интерактивный предпросмотр — откройте устройство и попробуйте чат, общую папку, трансляцию и настройки.',
+    note: 'Интерактивный предпросмотр – откройте устройство и попробуйте чат, общую папку, трансляцию и настройки.',
     note2: 'Демо имитирует интерфейс. Для работы функций установите приложения Mesh.',
 
     devices: 'Устройства', status: 'Статус', name: 'Имя', state: 'Состояние',
